@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { APP_UTC_OFFSET } from "../../lib/constants.js";
+import { startOfDayMYT, startOfNextDayMYT } from "../../lib/dates.js";
 import { amountSchema } from "../../lib/money.js";
 import { BANKS, type BankCode } from "../../lib/payout-gateway.js";
 
@@ -8,8 +8,6 @@ export const topUpSchema = z.object({
     paymentMethod: z.enum(["FPX", "CARD"]).default("FPX"),
 });
 
-// "2026-12-10" -> the moment that day starts in Malaysia.
-const startOfDayMYT = (date: string) => new Date(`${date}T00:00:00${APP_UTC_OFFSET}`);
 
 export const listTransactionsQuerySchema = z
     .object({
@@ -26,7 +24,7 @@ export const listTransactionsQuerySchema = z
         type: q.type,
         createdFrom: q.from ? startOfDayMYT(q.from) : undefined,
         // "to" is inclusive, so the filter is "before the START of the NEXT day".
-        createdBefore: q.to ? new Date(startOfDayMYT(q.to).getTime() + 24 * 60 * 60 * 1000) : undefined,
+        createdBefore: q.to ? startOfNextDayMYT(q.to) : undefined,
     }));
 
 export const referenceParamSchema = z.object({

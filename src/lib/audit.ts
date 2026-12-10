@@ -15,7 +15,9 @@ export type AuditAction =
     | "wallet.transfer"
     | "wallet.transfer_failed"
     | "wallet.withdraw"
-    | "wallet.withdraw_failed";
+    | "wallet.withdraw_failed"
+    | "admin.user_frozen"
+    | "admin.user_unfrozen";
 
 interface AuditEntry {
     action: AuditAction;

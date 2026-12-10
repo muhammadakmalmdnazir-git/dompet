@@ -9,11 +9,12 @@
     "typecheck": "tsc --noEmit && tsc -p tests",
     "db:up": "docker compose up -d --wait",
     "db:down": "docker compose down",
-    "db:reset": "docker compose down -v && docker compose up -d --wait && prisma migrate deploy",
+    "db:reset": "docker compose down -v && docker compose up -d --wait && prisma migrate deploy && prisma db seed",
     "db:migrate": "prisma migrate dev",
     "db:generate": "prisma generate",
     "db:studio": "prisma studio",
-    "test": "NODE_OPTIONS=--experimental-vm-modules jest"
+    "test": "NODE_OPTIONS=--experimental-vm-modules jest",
+    "db:seed": "prisma db seed"
   },
   "license": "ISC",
   "type": "module",

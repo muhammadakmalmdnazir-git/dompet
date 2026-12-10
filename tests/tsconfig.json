@@ -5,5 +5,9 @@
     "rootDir": "..",
     "noEmit": true
   },
-  "include": ["../src", "."]
+  "include": [
+    "../src",
+    "../prisma/seed.ts",
+    "."
+  ]
 }

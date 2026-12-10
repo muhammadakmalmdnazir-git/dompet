@@ -109,6 +109,6 @@ describe("protected routes", () => {
     await prisma.user.update({ where: { id: user.id }, data: { role: "ADMIN" } });
     const res = await api().get("/admin/audit-logs").set(auth(user.token));
     expect(res.status).toBe(200);
-    expect(res.body.length).toBeGreaterThan(0);
+    expect(res.body.data.length).toBeGreaterThan(0); // now paginated: { data, pagination }
   });
 });
