@@ -12,7 +12,7 @@ export function notFoundHandler(req: Request, res: Response): void {
 export function errorHandler(err: unknown, _req: Request, res: Response, _next: NextFunction): void {
   // Our own "expected" errors: 401, 403, 404, 409...
   if (err instanceof HttpError) {
-    res.status(err.status).json({ error: err.message });
+    res.status(err.status).json({ error: err.message, ...(err.code && { code: err.code }) });
     return;
   }
 

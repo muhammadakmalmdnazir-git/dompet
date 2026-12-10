@@ -3,6 +3,7 @@ import { Prisma } from "../../generated/prisma/client.js";
 import { audit } from "../../lib/audit.js";
 import { SYSTEM_WALLET_ID } from "../../lib/constants.js";
 import { HttpError } from "../../lib/http-error.js";
+import { maskPhone } from "../../lib/mask.js";
 import { formatMoney } from "../../lib/money.js";
 import { chargePayment, type PaymentMethod } from "../../lib/payment-gateway.js";
 import { generateReference } from "../../lib/reference.js";
@@ -27,6 +28,10 @@ function transactionSelect(myWalletId: string) {
             where: { walletId: myWalletId },
             select: { direction: true, balanceAfter: true },
         },
+        // The owners of both wallets, so we can show "To Bob" / "From Alice".
+        // (The SYSTEM wallet has no user, so for top-ups this is null.)
+        fromWallet: { select: { user: { select: { name: true, phone: true } } } },
+        toWallet: { select: { user: { select: { name: true, phone: true } } } },
     } satisfies Prisma.TransactionSelect;
 }
 
@@ -34,16 +39,20 @@ type TransactionRow = Prisma.TransactionGetPayload<{ select: ReturnType<typeof t
 
 export function toTransactionView(tx: TransactionRow, myWalletId: string) {
     const myEntry = tx.ledgerEntries[0]; // undefined for PENDING / FAILED (no money moved)
+    // From the viewer's point of view: did money come IN or go OUT?
+    const direction = myEntry?.direction ?? (tx.toWalletId === myWalletId ? "CREDIT" : "DEBIT");
+    // The OTHER person: the receiver if I sent it, the sender if I received it.
+    const other = direction === "DEBIT" ? tx.toWallet.user : tx.fromWallet.user;
     return {
         reference: tx.reference,
         type: tx.type,
         status: tx.status,
-        // From the viewer's point of view: did money come IN or go OUT?
-        direction: myEntry?.direction ?? (tx.toWalletId === myWalletId ? "CREDIT" : "DEBIT"),
+        direction,
         amount: formatMoney(tx.amount),
         currency: tx.currency,
         description: tx.description,
         balanceAfter: myEntry ? formatMoney(myEntry.balanceAfter) : null,
+        counterparty: other ? { name: other.name, phone: maskPhone(other.phone) } : null,
         createdAt: tx.createdAt,
     };
 }
@@ -184,7 +193,7 @@ async function replay(input: TopUpInput, walletId: string): Promise<TopUpResult>
     return { transaction: await loadView(existing.id, walletId), replayed: true };
 }
 
-async function loadView(transactionId: string, walletId: string): Promise<TransactionView> {
+export async function loadView(transactionId: string, walletId: string): Promise<TransactionView> {
     const tx = await prisma.transaction.findUniqueOrThrow({
         where: { id: transactionId },
         select: transactionSelect(walletId),

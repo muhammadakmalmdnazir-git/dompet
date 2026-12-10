@@ -50,3 +50,19 @@ export const loginSchema = z.object({
 
 export type RegisterInput = z.infer<typeof registerSchema>;
 export type LoginInput = z.infer<typeof loginSchema>;
+
+
+// ─── Transaction PIN ─────────────────────────────────────────────────────────
+// True for 000000, 111111, 123456, 987654 ... — the first PINs an attacker tries.
+function isWeakPin(pin: string): boolean {
+    const d = [...pin].map(Number);
+    const steps = d.slice(1).map((digit, i) => digit - d[i]!);
+    return steps.every((s) => s === 0) || steps.every((s) => s === 1) || steps.every((s) => s === -1);
+}
+
+export const pinSchema = z.string().regex(/^\d{6}$/, "PIN must be exactly 6 digits");
+
+export const setPinSchema = z.object({
+    pin: pinSchema.refine((p) => !isWeakPin(p), "PIN is too easy to guess (no 000000, 123456, 654321...)"),
+    password: z.string().min(1, "is required").refine(fitsBcrypt, "must be at most 72 bytes"),
+});

@@ -31,3 +31,12 @@ export const listTransactionsQuerySchema = z
 export const referenceParamSchema = z.object({
     reference: z.string().regex(/^DMP-\d{8}-[2-9A-HJ-NP-Z]{8}$/, "invalid transaction reference"),
 });
+
+
+export const transferSchema = z.object({
+    // Recipient: an email address, or a Malaysian mobile number in any common format.
+    to: z.string().trim().min(1, "is required").max(254),
+    amount: amountSchema("1.00", "5000.00"),
+    pin: z.string().regex(/^\d{6}$/, "PIN must be exactly 6 digits"),
+    description: z.string().trim().max(140).optional(),
+});

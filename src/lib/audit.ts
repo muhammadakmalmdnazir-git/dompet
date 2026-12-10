@@ -6,8 +6,14 @@ export type AuditAction =
     | "auth.register"
     | "auth.login"
     | "auth.login_failed"
+    | "auth.pin_set"
+    | "auth.pin_set_failed"
+    | "auth.pin_failed"
+    | "auth.pin_locked"
     | "wallet.topup"
-    | "wallet.topup_failed";
+    | "wallet.topup_failed"
+    | "wallet.transfer"
+    | "wallet.transfer_failed";
 
 interface AuditEntry {
     action: AuditAction;

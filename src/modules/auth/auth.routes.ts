@@ -6,7 +6,8 @@ import { HttpError } from "../../lib/http-error.js";
 import { ACCESS_TOKEN_TTL_SECONDS, signAccessToken } from "../../lib/jwt.js";
 import { DUMMY_HASH, hashSecret, verifySecret } from "../../lib/password.js";
 import { currentUser, requireAuth } from "../../middleware/auth.js";
-import { loginSchema, registerSchema } from "./auth.schemas.js";
+import { loginSchema, registerSchema, setPinSchema } from "./auth.schemas.js";
+import { setPin } from "./pin.service.js";
 
 export const authRouter = Router();
 
@@ -104,4 +105,13 @@ authRouter.get("/me", requireAuth, async (req, res) => {
     });
     const { pinHash, ...publicUser } = user;
     res.json({ user: { ...publicUser, hasPin: pinHash !== null } }); // say IF a PIN is set, never the hash
+});
+
+
+// ─── POST /auth/pin (protected) ── set or change the 6-digit transaction PIN ──
+// Body: { "pin": "481920", "password": "<account password>" }
+authRouter.post("/pin", requireAuth, async (req, res) => {
+    const { pin, password } = setPinSchema.parse(req.body);
+    await setPin(currentUser(req).id, pin, password, req.ip);
+    res.status(204).end();
 });

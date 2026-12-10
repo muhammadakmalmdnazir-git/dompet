@@ -47,16 +47,18 @@ enum EntryDirection {
 // ─── Models ──────────────────────────────────────────────────────────────────
 
 model User {
-  id           String     @id @default(uuid(7)) @db.Uuid
-  email        String     @unique @db.VarChar(254) // stored lower-cased by the app
-  name         String     @db.VarChar(100)
-  phone        String?    @unique @db.VarChar(16) // normalised E.164, e.g. +60123456789
-  passwordHash String     @map("password_hash") @db.VarChar(100) // bcrypt hash, never the password
-  pinHash      String?    @map("pin_hash") @db.VarChar(100) // 6-digit transaction PIN (bcrypt); set later
-  role         Role       @default(USER)
-  status       UserStatus @default(ACTIVE)
-  createdAt    DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt    DateTime   @updatedAt @map("updated_at") @db.Timestamptz(3)
+  id                String     @id @default(uuid(7)) @db.Uuid
+  email             String     @unique @db.VarChar(254) // stored lower-cased by the app
+  name              String     @db.VarChar(100)
+  phone             String?    @unique @db.VarChar(16) // normalised E.164, e.g. +60123456789
+  passwordHash      String     @map("password_hash") @db.VarChar(100) // bcrypt hash, never the password
+  pinHash           String?    @map("pin_hash") @db.VarChar(100) // 6-digit transaction PIN (bcrypt); set later
+  pinFailedAttempts Int        @default(0) @map("pin_failed_attempts") // wrong PINs in a row
+  pinLockedUntil    DateTime?  @map("pin_locked_until") @db.Timestamptz(3) // transfers blocked until then
+  role              Role       @default(USER)
+  status            UserStatus @default(ACTIVE)
+  createdAt         DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt         DateTime   @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   wallet       Wallet?
   transactions Transaction[] @relation("InitiatedBy")

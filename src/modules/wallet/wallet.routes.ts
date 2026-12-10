@@ -3,7 +3,8 @@ import { prisma } from "../../db.js";
 import { HttpError } from "../../lib/http-error.js";
 import { getIdempotencyKey, hashRequest } from "../../lib/idempotency.js";
 import { currentUser, requireAuth } from "../../middleware/auth.js";
-import { listTransactionsQuerySchema, referenceParamSchema, topUpSchema } from "./wallet.schemas.js";
+import { transfer } from "./transfer.service.js";
+import { listTransactionsQuerySchema, referenceParamSchema, topUpSchema, transferSchema } from "./wallet.schemas.js";
 import { getReceipt, listTransactions, topUp } from "./wallet.service.js";
 
 export const walletRouter = Router();
@@ -59,6 +60,22 @@ walletRouter.post("/topup", async (req, res) => {
 walletRouter.get("/transactions", async (req, res) => {
     const query = listTransactionsQuerySchema.parse(req.query);
     res.json(await listTransactions(currentUser(req).id, query));
+});
+
+// ─── POST /wallet/transfer ───────────────────────────────────────────────────
+// Headers: Idempotency-Key   Body: { "to": "012-345 6789" | "bob@x.com", "amount": "30.00", "pin": "481920", "description"?: "Lunch" }
+walletRouter.post("/transfer", async (req, res) => {
+    const idempotencyKey = getIdempotencyKey(req);
+    const body = transferSchema.parse(req.body);
+
+    const result = await transfer({ userId: currentUser(req).id, ...body, idempotencyKey, ip: req.ip });
+
+    if (result.replayed) res.set("Idempotent-Replayed", "true");
+    if (result.transaction.status === "FAILED") {
+        res.status(422).json({ error: "Insufficient balance", code: "INSUFFICIENT_FUNDS", transaction: result.transaction });
+        return;
+    }
+    res.status(201).json({ transaction: result.transaction });
 });
 
 // ─── GET /wallet/transactions/:reference ── a single receipt ─────────────────
