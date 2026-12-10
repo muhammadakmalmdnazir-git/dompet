@@ -1,0 +1,80 @@
+# Continuous Integration: on every push and pull request, check that the code
+# type-checks, builds, and passes the full test suite against a real PostgreSQL.
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+    branches: [main]
+
+# If you push again while a run is still going on the same branch, cancel the old run.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+# The workflow only needs to read the code (principle of least privilege).
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Typecheck, build & test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    # A throwaway PostgreSQL 16 just for this run — same image as docker-compose's db_test.
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: dompet
+          POSTGRES_PASSWORD: ci-only-password # not a secret: this DB only lives for one CI run
+          POSTGRES_DB: dompet_test
+        ports:
+          - 5433:5432 # same host port as locally, so TEST_DATABASE_URL looks familiar
+        # Don't start the steps until Postgres accepts connections (like our compose healthcheck).
+        options: >-
+          --health-cmd "pg_isready -U dompet -d dompet_test"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+
+    # There is no .env file in CI (it's git-ignored), so we provide the variables here.
+    env:
+      NODE_ENV: test
+      TEST_DATABASE_URL: postgresql://dompet:ci-only-password@localhost:5433/dompet_test
+      # The app requires DATABASE_URL, and tests refuse to run if it equals TEST_DATABASE_URL.
+      # Nothing listens here — tests always switch to TEST_DATABASE_URL.
+      DATABASE_URL: postgresql://dompet:unused@localhost:5432/dompet_unused
+      SEED_PASSWORD: ci-seed-password
+      SEED_PIN: "481920"
+
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js (version from .nvmrc)
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm # reuse downloaded packages between runs
+
+      # A fresh random secret per run — never hard-code real secrets in a workflow file.
+      - name: Generate a JWT secret for this run
+        run: echo "JWT_SECRET=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
+
+      - name: Install dependencies
+        run: npm ci # exact versions from package-lock.json
+
+      - name: Generate Prisma client
+        run: npm run db:generate
+
+      - name: Typecheck (app + tests)
+        run: npm run typecheck
+
+      - name: Build
+        run: npm run build
+
+      - name: Test
+        run: npm test
