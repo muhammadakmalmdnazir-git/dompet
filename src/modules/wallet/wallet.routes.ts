@@ -1,7 +1,10 @@
 import { Router } from "express";
 import { prisma } from "../../db.js";
 import { HttpError } from "../../lib/http-error.js";
+import { getIdempotencyKey, hashRequest } from "../../lib/idempotency.js";
 import { currentUser, requireAuth } from "../../middleware/auth.js";
+import { listTransactionsQuerySchema, referenceParamSchema, topUpSchema } from "./wallet.schemas.js";
+import { getReceipt, listTransactions, topUp } from "./wallet.service.js";
 
 export const walletRouter = Router();
 
@@ -24,4 +27,42 @@ walletRouter.get("/", async (req, res) => {
         currency: wallet.currency,
         updatedAt: wallet.updatedAt,
     });
+});
+
+// ─── POST /wallet/topup ──────────────────────────────────────────────────────
+// Headers: Idempotency-Key: <unique per attempt>   Body: { "amount": "50.00", "paymentMethod": "FPX" }
+walletRouter.post("/topup", async (req, res) => {
+    const idempotencyKey = getIdempotencyKey(req);
+    const body = topUpSchema.parse(req.body);
+
+    const result = await topUp({
+        userId: currentUser(req).id,
+        amount: body.amount,
+        paymentMethod: body.paymentMethod,
+        idempotencyKey,
+        requestHash: hashRequest({ type: "TOPUP", amount: body.amount, paymentMethod: body.paymentMethod }),
+        ip: req.ip,
+    });
+
+    // Tell the client whether this is a replay of an earlier request.
+    if (result.replayed) res.set("Idempotent-Replayed", "true");
+
+    // Same status code for the original and the replay, so the client sees an identical response.
+    if (result.transaction.status === "FAILED") {
+        res.status(402).json({ error: "Payment was declined", transaction: result.transaction }); // 402 Payment Required
+        return;
+    }
+    res.status(201).json({ transaction: result.transaction });
+});
+
+// ─── GET /wallet/transactions?page=1&limit=20&type=TOPUP&from=2026-12-01&to=2026-12-31 ─
+walletRouter.get("/transactions", async (req, res) => {
+    const query = listTransactionsQuerySchema.parse(req.query);
+    res.json(await listTransactions(currentUser(req).id, query));
+});
+
+// ─── GET /wallet/transactions/:reference ── a single receipt ─────────────────
+walletRouter.get("/transactions/:reference", async (req, res) => {
+    const { reference } = referenceParamSchema.parse(req.params);
+    res.json({ transaction: await getReceipt(currentUser(req).id, reference) });
 });

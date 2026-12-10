@@ -2,7 +2,12 @@ import { prisma } from "../db.js";
 import type { Prisma } from "../generated/prisma/client.js";
 
 // Every action name in one place — a typo becomes a compile error.
-export type AuditAction = "auth.register" | "auth.login" | "auth.login_failed";
+export type AuditAction =
+    | "auth.register"
+    | "auth.login"
+    | "auth.login_failed"
+    | "wallet.topup"
+    | "wallet.topup_failed";
 
 interface AuditEntry {
     action: AuditAction;
