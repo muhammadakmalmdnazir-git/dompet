@@ -1,5 +1,5 @@
 // Dompet database schema.
-// Money is always Decimal(12,2). Extra CHECK constraints live in the migration SQL (Step 3).
+// Money is always Decimal(12,2). Extra CHECK constraints live in the migration SQL.
 
 generator client {
   provider = "prisma-client"
@@ -13,32 +13,54 @@ datasource db {
 // ─── Enums ───────────────────────────────────────────────────────────────────
 
 enum WalletKind {
-  USER   // belongs to a user; balance can never go below 0
+  USER // belongs to a user; balance can never go below 0
   SYSTEM // internal "bank" wallet that funds top-ups; balance goes negative
 }
 
+enum Role {
+  USER
+  ADMIN
+}
+
+enum UserStatus {
+  ACTIVE
+  FROZEN // cannot log in or move money
+}
+
 enum TransactionType {
-  TOPUP    // SYSTEM wallet -> user wallet
+  TOPUP // SYSTEM wallet -> user wallet
   TRANSFER // user wallet   -> user wallet
+  WITHDRAW // user wallet   -> SYSTEM wallet
+}
+
+enum TransactionStatus {
+  PENDING
+  SUCCESS
+  FAILED
 }
 
 enum EntryDirection {
-  DEBIT  // money leaves the wallet
+  DEBIT // money leaves the wallet
   CREDIT // money enters the wallet
 }
 
 // ─── Models ──────────────────────────────────────────────────────────────────
 
 model User {
-  id           String   @id @default(uuid(7)) @db.Uuid
-  email        String   @unique @db.VarChar(254) // stored lower-cased by the app
-  name         String   @db.VarChar(100)
-  passwordHash String   @map("password_hash") @db.VarChar(100) // bcrypt hash, never the password
-  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+  id           String     @id @default(uuid(7)) @db.Uuid
+  email        String     @unique @db.VarChar(254) // stored lower-cased by the app
+  name         String     @db.VarChar(100)
+  phone        String?    @unique @db.VarChar(16) // normalised E.164, e.g. +60123456789
+  passwordHash String     @map("password_hash") @db.VarChar(100) // bcrypt hash, never the password
+  pinHash      String?    @map("pin_hash") @db.VarChar(100) // 6-digit transaction PIN (bcrypt); set later
+  role         Role       @default(USER)
+  status       UserStatus @default(ACTIVE)
+  createdAt    DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime   @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   wallet       Wallet?
   transactions Transaction[] @relation("InitiatedBy")
+  auditLogs    AuditLog[]
 
   @@map("users")
 }
@@ -62,17 +84,19 @@ model Wallet {
 
 // One row per money movement (the "what happened").
 model Transaction {
-  id             String          @id @default(uuid(7)) @db.Uuid
+  id             String            @id @default(uuid(7)) @db.Uuid
+  reference      String            @unique @db.VarChar(30) // human-readable, e.g. DMP-20261210-7Q4K9X2M
   type           TransactionType
-  amount         Decimal         @db.Decimal(12, 2)
-  currency       String          @default("MYR") @db.Char(3)
-  description    String?         @db.VarChar(140)
-  fromWalletId   String          @map("from_wallet_id") @db.Uuid
-  toWalletId     String          @map("to_wallet_id") @db.Uuid
-  initiatedById  String          @map("initiated_by_id") @db.Uuid
-  idempotencyKey String          @map("idempotency_key") @db.VarChar(100)
-  requestHash    String          @map("request_hash") @db.Char(64) // SHA-256 of the request body
-  createdAt      DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+  status         TransactionStatus @default(PENDING)
+  amount         Decimal           @db.Decimal(12, 2)
+  currency       String            @default("MYR") @db.Char(3)
+  description    String?           @db.VarChar(140)
+  fromWalletId   String            @map("from_wallet_id") @db.Uuid
+  toWalletId     String            @map("to_wallet_id") @db.Uuid
+  initiatedById  String            @map("initiated_by_id") @db.Uuid
+  idempotencyKey String            @map("idempotency_key") @db.VarChar(100)
+  requestHash    String            @map("request_hash") @db.Char(64) // SHA-256 of the request body
+  createdAt      DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
 
   fromWallet    Wallet        @relation("FromWallet", fields: [fromWalletId], references: [id], onDelete: Restrict)
   toWallet      Wallet        @relation("ToWallet", fields: [toWalletId], references: [id], onDelete: Restrict)
@@ -101,4 +125,20 @@ model LedgerEntry {
   @@unique([transactionId, walletId]) // one entry per wallet per transaction
   @@index([walletId, createdAt]) // fast "my statement" queries
   @@map("ledger_entries")
+}
+
+// Who did what, when, from where. Insert-only, never updated or deleted.
+model AuditLog {
+  id        BigInt   @id @default(autoincrement())
+  userId    String?  @map("user_id") @db.Uuid // null when unknown (e.g. login with a wrong email)
+  action    String   @db.VarChar(50) // e.g. "auth.register", "auth.login", "auth.login_failed"
+  details   Json? // extra context as JSONB, e.g. { "reason": "wrong_password" }
+  ipAddress String?  @map("ip_address") @db.VarChar(45) // 45 chars fits any IPv6 address
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  user User? @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  @@index([userId, createdAt])
+  @@index([action, createdAt])
+  @@map("audit_logs")
 }
