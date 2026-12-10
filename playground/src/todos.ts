@@ -1,47 +1,44 @@
-// Lesson 4 — REST CRUD for to-dos, stored in memory (an array).
-// In Lesson 5 we replace the array with PostgreSQL via Prisma; the routes stay almost the same.
+// Lesson 5 — REST CRUD for to-dos, now stored in PostgreSQL via Prisma.
+// Compare with Lesson 4 (git history): the routes and validation are the same;
+// only the data access lines changed from array operations to `await prisma.todo.*`.
 
 import { Router } from "express";
+import { prisma } from "./db.js";
+import { Prisma } from "./generated/prisma/client.js";
 
-interface Todo {
-  id: number;
-  title: string;
-  done: boolean;
-  createdAt: Date;
-}
-
-// The "database": lives in memory, so it resets every time the server restarts.
-const todos: Todo[] = [];
-let nextId = 1;
-
-// A Router is a mini-app: a group of related routes we can mount under a prefix.
-// In server.ts we mount it at "/todos", so "/" here means "/todos".
 export const todosRouter = Router();
 
-// Helper: turn the ":id" URL param (always a string) into a positive integer, or null.
 function parseId(raw: string): number | null {
   const id = Number(raw);
-  return Number.isInteger(id) && id > 0 ? id : null;
+  // Postgres INT max is 2147483647; a bigger number would make the query itself fail.
+  return Number.isInteger(id) && id > 0 && id <= 2147483647 ? id : null;
+}
+
+// Prisma throws error code P2025 when update/delete finds no matching row.
+function isNotFound(err: unknown): boolean {
+  return err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2025";
 }
 
 // ─── LIST ── GET /todos   (optional filter: ?done=true or ?done=false) ───────
-todosRouter.get("/", (req, res) => {
+todosRouter.get("/", async (req, res) => {
   const { done } = req.query;
-  if (done === "true" || done === "false") {
-    res.json(todos.filter((t) => t.done === (done === "true")));
-    return;
-  }
+  const todos = await prisma.todo.findMany({
+    // `where: undefined` = no filter. SQL: SELECT * FROM todos [WHERE done = $1] ORDER BY id
+    where: done === "true" || done === "false" ? { done: done === "true" } : undefined,
+    orderBy: { id: "asc" },
+  });
   res.json(todos);
 });
 
 // ─── READ ONE ── GET /todos/:id ──────────────────────────────────────────────
-todosRouter.get("/:id", (req, res) => {
+todosRouter.get("/:id", async (req, res) => {
   const id = parseId(req.params.id);
   if (id === null) {
     res.status(400).json({ error: "id must be a positive integer" });
     return;
   }
-  const todo = todos.find((t) => t.id === id);
+  // findUnique returns Todo | null — TypeScript forces us to handle null.
+  const todo = await prisma.todo.findUnique({ where: { id } });
   if (!todo) {
     res.status(404).json({ error: `Todo ${id} not found` });
     return;
@@ -50,34 +47,31 @@ todosRouter.get("/:id", (req, res) => {
 });
 
 // ─── CREATE ── POST /todos   body: { "title": "Buy milk" } ───────────────────
-todosRouter.post("/", (req, res) => {
-  // Never trust the client: req.body could be anything (or missing).
+todosRouter.post("/", async (req, res) => {
   const title: unknown = req.body?.title;
-  if (typeof title !== "string" || title.trim() === "") {
-    res.status(400).json({ error: "title is required and must be a non-empty string" });
+  if (typeof title !== "string" || title.trim() === "" || title.trim().length > 200) {
+    res.status(400).json({ error: "title must be a non-empty string of at most 200 characters" });
     return;
   }
-  const todo: Todo = { id: nextId++, title: title.trim(), done: false, createdAt: new Date() };
-  todos.push(todo);
+  // id, done, createdAt, updatedAt are filled in by the DB / Prisma defaults.
+  const todo = await prisma.todo.create({ data: { title: title.trim() } });
   res.status(201).json(todo);
 });
 
 // ─── UPDATE (partial) ── PATCH /todos/:id   body: { "title"?: string, "done"?: boolean }
-todosRouter.patch("/:id", (req, res) => {
+todosRouter.patch("/:id", async (req, res) => {
   const id = parseId(req.params.id);
   if (id === null) {
     res.status(400).json({ error: "id must be a positive integer" });
     return;
   }
-  const todo = todos.find((t) => t.id === id);
-  if (!todo) {
-    res.status(404).json({ error: `Todo ${id} not found` });
-    return;
-  }
 
   const { title, done }: { title?: unknown; done?: unknown } = req.body ?? {};
-  if (title !== undefined && (typeof title !== "string" || title.trim() === "")) {
-    res.status(400).json({ error: "title must be a non-empty string" });
+  if (
+    title !== undefined &&
+    (typeof title !== "string" || title.trim() === "" || title.trim().length > 200)
+  ) {
+    res.status(400).json({ error: "title must be a non-empty string of at most 200 characters" });
     return;
   }
   if (done !== undefined && typeof done !== "boolean") {
@@ -85,24 +79,41 @@ todosRouter.patch("/:id", (req, res) => {
     return;
   }
 
-  // Validate EVERYTHING first, then change data — so a bad request changes nothing.
-  if (title !== undefined) todo.title = title.trim();
-  if (done !== undefined) todo.done = done;
-  res.json(todo);
+  try {
+    // One query: UPDATE todos SET ... WHERE id = $1 RETURNING *
+    // Fields set to `undefined` are left unchanged by Prisma.
+    const todo = await prisma.todo.update({
+      where: { id },
+      data: {
+        title: typeof title === "string" ? title.trim() : undefined,
+        done: typeof done === "boolean" ? done : undefined,
+      },
+    });
+    res.json(todo);
+  } catch (err) {
+    if (isNotFound(err)) {
+      res.status(404).json({ error: `Todo ${id} not found` });
+      return;
+    }
+    throw err; // anything else is a real error -> Express 5 sends it to the 500 handler
+  }
 });
 
 // ─── DELETE ── DELETE /todos/:id ─────────────────────────────────────────────
-todosRouter.delete("/:id", (req, res) => {
+todosRouter.delete("/:id", async (req, res) => {
   const id = parseId(req.params.id);
   if (id === null) {
     res.status(400).json({ error: "id must be a positive integer" });
     return;
   }
-  const index = todos.findIndex((t) => t.id === id);
-  if (index === -1) {
-    res.status(404).json({ error: `Todo ${id} not found` });
-    return;
+  try {
+    await prisma.todo.delete({ where: { id } });
+    res.status(204).end();
+  } catch (err) {
+    if (isNotFound(err)) {
+      res.status(404).json({ error: `Todo ${id} not found` });
+      return;
+    }
+    throw err;
   }
-  todos.splice(index, 1); // remove 1 item at that position
-  res.status(204).end(); // 204 = success, no body
 });

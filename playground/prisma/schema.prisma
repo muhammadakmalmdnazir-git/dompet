@@ -1,0 +1,23 @@
+// Prisma schema: the single source of truth for your database structure.
+// Change this file -> run `npm run db:migrate` -> Prisma writes the SQL and updates the DB.
+
+// Where and how to generate the TypeScript client.
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+// Which database. The connection URL lives in prisma.config.ts (read from .env).
+datasource db {
+  provider = "postgresql"
+}
+
+model Todo {
+  id        Int      @id @default(autoincrement()) // primary key, 1, 2, 3...
+  title     String   @db.VarChar(200)              // VARCHAR(200) in Postgres
+  done      Boolean  @default(false)
+  createdAt DateTime @default(now()) @map("created_at") // DB column is snake_case
+  updatedAt DateTime @updatedAt @map("updated_at")      // Prisma sets this on every update
+
+  @@map("todos") // table name in Postgres: "todos" (model name stays "Todo" in TS)
+}

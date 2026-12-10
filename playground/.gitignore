@@ -1,3 +1,6 @@
 .env
 node_modules/
 dist/
+
+# Prisma-generated client (recreate with: npm run db:generate)
+src/generated/
