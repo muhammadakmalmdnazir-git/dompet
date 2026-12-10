@@ -1,0 +1,10 @@
+// Dompet database schema. Models (User, Wallet, Transaction, LedgerEntry...) are added in later steps.
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}

@@ -1,0 +1,15 @@
+# Dependencies & build output
+node_modules/
+dist/
+
+# Secrets — never commit. Copy .env.example to .env instead.
+.env
+.env.*
+!.env.example
+
+# Prisma-generated client (recreate with: npm run db:generate)
+src/generated/
+
+# Logs & OS/editor junk
+*.log
+.DS_Store
