@@ -1,30 +1,72 @@
-// Lesson 5 — REST CRUD for to-dos, now stored in PostgreSQL via Prisma.
-// Compare with Lesson 4 (git history): the routes and validation are the same;
-// only the data access lines changed from array operations to `await prisma.todo.*`.
+// Lesson 6a — REST CRUD for to-dos, validated with Zod.
+// Compare with Lesson 5 (git history): every hand-written `typeof` check is now a schema.
 
 import { Router } from "express";
+import type { Response } from "express";
+import { z } from "zod";
 import { prisma } from "./db.js";
 import { Prisma } from "./generated/prisma/client.js";
 
 export const todosRouter = Router();
 
-function parseId(raw: string): number | null {
-  const id = Number(raw);
-  // Postgres INT max is 2147483647; a bigger number would make the query itself fail.
-  return Number.isInteger(id) && id > 0 && id <= 2147483647 ? id : null;
+// ─── Schemas: describe what valid input looks like ───────────────────────────
+
+// URL params are always strings. z.coerce.number() converts "5" -> 5 first, then checks it.
+const idParamSchema = z.object({
+  id: z.coerce.number().int().positive().max(2147483647), // Postgres INT max
+});
+
+// ?done=true / ?done=false (optional). transform() turns the string into a real boolean.
+const listQuerySchema = z.object({
+  done: z
+    .enum(["true", "false"])
+    .optional()
+    .transform((v) => (v === undefined ? undefined : v === "true")),
+});
+
+// .trim() runs BEFORE .min()/.max(), so "   " becomes "" and fails min(1).
+const titleSchema = z.string().trim().min(1, "title must not be empty").max(200);
+
+const createTodoSchema = z.object({
+  title: titleSchema,
+});
+
+const updateTodoSchema = z
+  .object({
+    title: titleSchema.optional(),
+    done: z.boolean().optional(),
+  })
+  .refine((data) => data.title !== undefined || data.done !== undefined, {
+    message: "send at least one of: title, done",
+  });
+
+// z.infer turns a schema into a TypeScript type, so the type and the validation can never drift apart.
+type UpdateTodoInput = z.infer<typeof updateTodoSchema>; // { title?: string; done?: boolean }
+
+// ─── Helpers ─────────────────────────────────────────────────────────────────
+
+// Turn Zod's error into a clean, client-friendly 400 response.
+function sendValidationError(res: Response, error: z.ZodError): void {
+  res.status(400).json({
+    error: "Validation failed",
+    details: error.issues.map((issue) => ({
+      field: issue.path.join(".") || "(body)",
+      message: issue.message,
+    })),
+  });
 }
 
-// Prisma throws error code P2025 when update/delete finds no matching row.
 function isNotFound(err: unknown): boolean {
   return err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2025";
 }
 
-// ─── LIST ── GET /todos   (optional filter: ?done=true or ?done=false) ───────
+// ─── LIST ── GET /todos?done=true|false ──────────────────────────────────────
 todosRouter.get("/", async (req, res) => {
-  const { done } = req.query;
+  const query = listQuerySchema.safeParse(req.query);
+  if (!query.success) return sendValidationError(res, query.error);
+
   const todos = await prisma.todo.findMany({
-    // `where: undefined` = no filter. SQL: SELECT * FROM todos [WHERE done = $1] ORDER BY id
-    where: done === "true" || done === "false" ? { done: done === "true" } : undefined,
+    where: query.data.done === undefined ? undefined : { done: query.data.done },
     orderBy: { id: "asc" },
   });
   res.json(todos);
@@ -32,12 +74,10 @@ todosRouter.get("/", async (req, res) => {
 
 // ─── READ ONE ── GET /todos/:id ──────────────────────────────────────────────
 todosRouter.get("/:id", async (req, res) => {
-  const id = parseId(req.params.id);
-  if (id === null) {
-    res.status(400).json({ error: "id must be a positive integer" });
-    return;
-  }
-  // findUnique returns Todo | null — TypeScript forces us to handle null.
+  const params = idParamSchema.safeParse(req.params);
+  if (!params.success) return sendValidationError(res, params.error);
+  const { id } = params.data; // id is now a number, guaranteed valid
+
   const todo = await prisma.todo.findUnique({ where: { id } });
   if (!todo) {
     res.status(404).json({ error: `Todo ${id} not found` });
@@ -48,70 +88,45 @@ todosRouter.get("/:id", async (req, res) => {
 
 // ─── CREATE ── POST /todos   body: { "title": "Buy milk" } ───────────────────
 todosRouter.post("/", async (req, res) => {
-  const title: unknown = req.body?.title;
-  if (typeof title !== "string" || title.trim() === "" || title.trim().length > 200) {
-    res.status(400).json({ error: "title must be a non-empty string of at most 200 characters" });
-    return;
-  }
-  // id, done, createdAt, updatedAt are filled in by the DB / Prisma defaults.
-  const todo = await prisma.todo.create({ data: { title: title.trim() } });
+  const body = createTodoSchema.safeParse(req.body);
+  if (!body.success) return sendValidationError(res, body.error);
+
+  // body.data contains ONLY the fields in the schema — extra fields like "id" or "done" are stripped.
+  const todo = await prisma.todo.create({ data: body.data });
   res.status(201).json(todo);
 });
 
 // ─── UPDATE (partial) ── PATCH /todos/:id   body: { "title"?: string, "done"?: boolean }
 todosRouter.patch("/:id", async (req, res) => {
-  const id = parseId(req.params.id);
-  if (id === null) {
-    res.status(400).json({ error: "id must be a positive integer" });
-    return;
-  }
+  const params = idParamSchema.safeParse(req.params);
+  if (!params.success) return sendValidationError(res, params.error);
+  const body = updateTodoSchema.safeParse(req.body);
+  if (!body.success) return sendValidationError(res, body.error);
 
-  const { title, done }: { title?: unknown; done?: unknown } = req.body ?? {};
-  if (
-    title !== undefined &&
-    (typeof title !== "string" || title.trim() === "" || title.trim().length > 200)
-  ) {
-    res.status(400).json({ error: "title must be a non-empty string of at most 200 characters" });
-    return;
-  }
-  if (done !== undefined && typeof done !== "boolean") {
-    res.status(400).json({ error: "done must be true or false" });
-    return;
-  }
-
+  const data: UpdateTodoInput = body.data;
   try {
-    // One query: UPDATE todos SET ... WHERE id = $1 RETURNING *
-    // Fields set to `undefined` are left unchanged by Prisma.
-    const todo = await prisma.todo.update({
-      where: { id },
-      data: {
-        title: typeof title === "string" ? title.trim() : undefined,
-        done: typeof done === "boolean" ? done : undefined,
-      },
-    });
+    const todo = await prisma.todo.update({ where: { id: params.data.id }, data });
     res.json(todo);
   } catch (err) {
     if (isNotFound(err)) {
-      res.status(404).json({ error: `Todo ${id} not found` });
+      res.status(404).json({ error: `Todo ${params.data.id} not found` });
       return;
     }
-    throw err; // anything else is a real error -> Express 5 sends it to the 500 handler
+    throw err;
   }
 });
 
 // ─── DELETE ── DELETE /todos/:id ─────────────────────────────────────────────
 todosRouter.delete("/:id", async (req, res) => {
-  const id = parseId(req.params.id);
-  if (id === null) {
-    res.status(400).json({ error: "id must be a positive integer" });
-    return;
-  }
+  const params = idParamSchema.safeParse(req.params);
+  if (!params.success) return sendValidationError(res, params.error);
+
   try {
-    await prisma.todo.delete({ where: { id } });
+    await prisma.todo.delete({ where: { id: params.data.id } });
     res.status(204).end();
   } catch (err) {
     if (isNotFound(err)) {
-      res.status(404).json({ error: `Todo ${id} not found` });
+      res.status(404).json({ error: `Todo ${params.data.id} not found` });
       return;
     }
     throw err;
