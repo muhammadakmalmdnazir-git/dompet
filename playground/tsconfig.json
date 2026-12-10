@@ -1,0 +1,28 @@
+{
+  "compilerOptions": {
+    // What JavaScript version to output. Node 24 understands ES2024.
+    "target": "es2024",
+
+    // How imports/exports work. "nodenext" = follow Node's real ES-module rules.
+    "module": "nodenext",
+    "moduleResolution": "nodenext",
+
+    // Load Node's built-in type definitions (process, Buffer, etc.).
+    "types": ["node"],
+
+    // Turn on ALL the strict checks. This is the whole point of TypeScript.
+    "strict": true,
+    // array[i] might be undefined (index out of range) — make us handle it.
+    "noUncheckedIndexedAccess": true,
+    // Type-only imports must say "import type" — keeps output JS honest.
+    "verbatimModuleSyntax": true,
+
+    // Source in src/, compiled JS goes to dist/.
+    "rootDir": "src",
+    "outDir": "dist",
+
+    // Don't type-check the libraries in node_modules (faster, not our code).
+    "skipLibCheck": true
+  },
+  "include": ["src"]
+}
