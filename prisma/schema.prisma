@@ -1,4 +1,5 @@
-// Dompet database schema. Models (User, Wallet, Transaction, LedgerEntry...) are added in later steps.
+// Dompet database schema.
+// Money is always Decimal(12,2). Extra CHECK constraints live in the migration SQL (Step 3).
 
 generator client {
   provider = "prisma-client"
@@ -7,4 +8,97 @@ generator client {
 
 datasource db {
   provider = "postgresql"
+}
+
+// ─── Enums ───────────────────────────────────────────────────────────────────
+
+enum WalletKind {
+  USER   // belongs to a user; balance can never go below 0
+  SYSTEM // internal "bank" wallet that funds top-ups; balance goes negative
+}
+
+enum TransactionType {
+  TOPUP    // SYSTEM wallet -> user wallet
+  TRANSFER // user wallet   -> user wallet
+}
+
+enum EntryDirection {
+  DEBIT  // money leaves the wallet
+  CREDIT // money enters the wallet
+}
+
+// ─── Models ──────────────────────────────────────────────────────────────────
+
+model User {
+  id           String   @id @default(uuid(7)) @db.Uuid
+  email        String   @unique @db.VarChar(254) // stored lower-cased by the app
+  name         String   @db.VarChar(100)
+  passwordHash String   @map("password_hash") @db.VarChar(100) // bcrypt hash, never the password
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  wallet       Wallet?
+  transactions Transaction[] @relation("InitiatedBy")
+
+  @@map("users")
+}
+
+model Wallet {
+  id        String     @id @default(uuid(7)) @db.Uuid
+  kind      WalletKind @default(USER)
+  userId    String?    @unique @map("user_id") @db.Uuid // null only for the SYSTEM wallet
+  currency  String     @default("MYR") @db.Char(3)
+  balance   Decimal    @default(0) @db.Decimal(12, 2)
+  createdAt DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime   @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  user                 User?         @relation(fields: [userId], references: [id], onDelete: Restrict)
+  sentTransactions     Transaction[] @relation("FromWallet")
+  receivedTransactions Transaction[] @relation("ToWallet")
+  ledgerEntries        LedgerEntry[]
+
+  @@map("wallets")
+}
+
+// One row per money movement (the "what happened").
+model Transaction {
+  id             String          @id @default(uuid(7)) @db.Uuid
+  type           TransactionType
+  amount         Decimal         @db.Decimal(12, 2)
+  currency       String          @default("MYR") @db.Char(3)
+  description    String?         @db.VarChar(140)
+  fromWalletId   String          @map("from_wallet_id") @db.Uuid
+  toWalletId     String          @map("to_wallet_id") @db.Uuid
+  initiatedById  String          @map("initiated_by_id") @db.Uuid
+  idempotencyKey String          @map("idempotency_key") @db.VarChar(100)
+  requestHash    String          @map("request_hash") @db.Char(64) // SHA-256 of the request body
+  createdAt      DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  fromWallet    Wallet        @relation("FromWallet", fields: [fromWalletId], references: [id], onDelete: Restrict)
+  toWallet      Wallet        @relation("ToWallet", fields: [toWalletId], references: [id], onDelete: Restrict)
+  initiatedBy   User          @relation("InitiatedBy", fields: [initiatedById], references: [id], onDelete: Restrict)
+  ledgerEntries LedgerEntry[]
+
+  @@unique([initiatedById, idempotencyKey]) // same user + same key = same request
+  @@index([fromWalletId, createdAt])
+  @@index([toWalletId, createdAt])
+  @@map("transactions")
+}
+
+// Two rows per transaction: DEBIT on the sender, CREDIT on the receiver (the "how balances changed").
+model LedgerEntry {
+  id            BigInt         @id @default(autoincrement())
+  transactionId String         @map("transaction_id") @db.Uuid
+  walletId      String         @map("wallet_id") @db.Uuid
+  direction     EntryDirection
+  amount        Decimal        @db.Decimal(12, 2) // always positive; direction gives the sign
+  balanceAfter  Decimal        @map("balance_after") @db.Decimal(12, 2)
+  createdAt     DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  transaction Transaction @relation(fields: [transactionId], references: [id], onDelete: Restrict)
+  wallet      Wallet      @relation(fields: [walletId], references: [id], onDelete: Restrict)
+
+  @@unique([transactionId, walletId]) // one entry per wallet per transaction
+  @@index([walletId, createdAt]) // fast "my statement" queries
+  @@map("ledger_entries")
 }
