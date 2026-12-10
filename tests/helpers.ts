@@ -75,6 +75,26 @@ export function transfer(
     .send({ to, amount, pin: opts.pin ?? from.pin, description: opts.description });
 }
 
+export function withdraw(
+  user: TestUser,
+  amount: string,
+  opts: { key?: string; pin?: string; accountNumber?: string; bankCode?: string } = {},
+) {
+  return api()
+    .post("/wallet/withdraw")
+    .set(auth(user.token))
+    .set("Idempotency-Key", opts.key ?? randomUUID())
+    .send({
+      amount,
+      pin: opts.pin ?? user.pin,
+      bankAccount: {
+        bankCode: opts.bankCode ?? "MBB",
+        accountNumber: opts.accountNumber ?? "1234567890",
+        accountName: user.name,
+      },
+    });
+}
+
 export async function balanceOf(user: TestUser): Promise<string> {
   const res = await api().get("/wallet").set(auth(user.token));
   expect(res.status).toBe(200);
@@ -85,20 +105,47 @@ export async function balanceOf(user: TestUser): Promise<string> {
 // These must be true after ANY sequence of operations. If one fails, money was created or lost.
 export async function expectBooksBalanced(): Promise<void> {
   const [row] = await prisma.$queryRaw<
-    { total: string; mismatched: bigint; bad_success: bigint; bad_failed: bigint; negative: bigint }[]
+    {
+      total: string;
+      mismatched: bigint;
+      unbalanced: bigint;
+      success_without_entries: bigint;
+      failed_with_entries: bigint;
+      pending: bigint;
+      negative: bigint;
+    }[]
   >`
     SELECT
       (SELECT COALESCE(SUM(balance), 0)::text FROM wallets) AS total,
-      -- every wallet's balance must equal its credits minus its debits
+      -- every wallet's balance equals its credits minus its debits
       (SELECT COUNT(*) FROM wallets w WHERE w.balance <> COALESCE((
           SELECT SUM(CASE direction WHEN 'CREDIT' THEN amount ELSE -amount END)
           FROM ledger_entries l WHERE l.wallet_id = w.id), 0)) AS mismatched,
-      -- every SUCCESS transaction has exactly 2 ledger entries; FAILED/PENDING have none
+      -- double-entry: a transaction with entries has exactly one DEBIT and one CREDIT, both = its amount
+      (SELECT COUNT(*) FROM transactions t WHERE EXISTS (SELECT 1 FROM ledger_entries l WHERE l.transaction_id = t.id)
+          AND (SELECT COUNT(*) FILTER (WHERE direction = 'DEBIT'  AND amount = t.amount) FROM ledger_entries l WHERE l.transaction_id = t.id) <> 1
+           OR (EXISTS (SELECT 1 FROM ledger_entries l WHERE l.transaction_id = t.id)
+          AND (SELECT COUNT(*) FILTER (WHERE direction = 'CREDIT' AND amount = t.amount) FROM ledger_entries l WHERE l.transaction_id = t.id) <> 1)
+           OR (SELECT COUNT(*) FROM ledger_entries l WHERE l.transaction_id = t.id) > 2) AS unbalanced,
       (SELECT COUNT(*) FROM transactions t WHERE status = 'SUCCESS'
-          AND (SELECT COUNT(*) FROM ledger_entries l WHERE l.transaction_id = t.id) <> 2) AS bad_success,
-      (SELECT COUNT(*) FROM transactions t WHERE status <> 'SUCCESS'
-          AND EXISTS (SELECT 1 FROM ledger_entries l WHERE l.transaction_id = t.id)) AS bad_failed,
+          AND NOT EXISTS (SELECT 1 FROM ledger_entries l WHERE l.transaction_id = t.id)) AS success_without_entries,
+      -- FAILED moved no money... except a withdrawal the bank rejected, which must have a SUCCESS refund
+      (SELECT COUNT(*) FROM transactions t WHERE status = 'FAILED'
+          AND EXISTS (SELECT 1 FROM ledger_entries l WHERE l.transaction_id = t.id)
+          AND NOT (t.type = 'WITHDRAW' AND EXISTS (
+              SELECT 1 FROM transactions r WHERE r.related_transaction_id = t.id AND r.type = 'REFUND' AND r.status = 'SUCCESS'))
+      ) AS failed_with_entries,
+      -- every request has finished, so nothing should be left half-done
+      (SELECT COUNT(*) FROM transactions WHERE status = 'PENDING') AS pending,
       (SELECT COUNT(*) FROM wallets WHERE kind = 'USER' AND balance < 0) AS negative`;
 
-  expect(row).toEqual({ total: "0.00", mismatched: 0n, bad_success: 0n, bad_failed: 0n, negative: 0n });
+  expect(row).toEqual({
+    total: "0.00",
+    mismatched: 0n,
+    unbalanced: 0n,
+    success_without_entries: 0n,
+    failed_with_entries: 0n,
+    pending: 0n,
+    negative: 0n,
+  });
 }

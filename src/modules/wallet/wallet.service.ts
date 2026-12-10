@@ -1,5 +1,4 @@
 import { prisma } from "../../db.js";
-import { Prisma } from "../../generated/prisma/client.js";
 import { audit } from "../../lib/audit.js";
 import { SYSTEM_WALLET_ID } from "../../lib/constants.js";
 import { HttpError } from "../../lib/http-error.js";
@@ -7,6 +6,7 @@ import { maskPhone } from "../../lib/mask.js";
 import { formatMoney } from "../../lib/money.js";
 import { chargePayment, type PaymentMethod } from "../../lib/payment-gateway.js";
 import { generateReference } from "../../lib/reference.js";
+import { Prisma, type TransactionType } from "../../generated/prisma/client.js";
 
 // ─── Shared: how a transaction looks to the user (list item + receipt) ───────
 
@@ -32,6 +32,8 @@ function transactionSelect(myWalletId: string) {
         // (The SYSTEM wallet has no user, so for top-ups this is null.)
         fromWallet: { select: { user: { select: { name: true, phone: true } } } },
         toWallet: { select: { user: { select: { name: true, phone: true } } } },
+        relatedTransaction: { select: { reference: true } },
+        refund: { select: { reference: true } },
     } satisfies Prisma.TransactionSelect;
 }
 
@@ -53,6 +55,7 @@ export function toTransactionView(tx: TransactionRow, myWalletId: string) {
         description: tx.description,
         balanceAfter: myEntry ? formatMoney(myEntry.balanceAfter) : null,
         counterparty: other ? { name: other.name, phone: maskPhone(other.phone) } : null,
+        relatedReference: tx.relatedTransaction?.reference ?? tx.refund?.reference ?? null,
         createdAt: tx.createdAt,
     };
 }
@@ -206,7 +209,7 @@ export async function loadView(transactionId: string, walletId: string): Promise
 interface ListFilters {
     page: number;
     limit: number;
-    type?: "TOPUP" | "TRANSFER" | "WITHDRAW" | undefined;
+    type?: TransactionType | undefined;
     createdFrom?: Date | undefined;
     createdBefore?: Date | undefined;
 }

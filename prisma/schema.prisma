@@ -31,6 +31,7 @@ enum TransactionType {
   TOPUP // SYSTEM wallet -> user wallet
   TRANSFER // user wallet   -> user wallet
   WITHDRAW // user wallet   -> SYSTEM wallet
+  REFUND // SYSTEM wallet -> user wallet
 }
 
 enum TransactionStatus {
@@ -86,24 +87,28 @@ model Wallet {
 
 // One row per money movement (the "what happened").
 model Transaction {
-  id             String            @id @default(uuid(7)) @db.Uuid
-  reference      String            @unique @db.VarChar(30) // human-readable, e.g. DMP-20261210-7Q4K9X2M
-  type           TransactionType
-  status         TransactionStatus @default(PENDING)
-  amount         Decimal           @db.Decimal(12, 2)
-  currency       String            @default("MYR") @db.Char(3)
-  description    String?           @db.VarChar(140)
-  fromWalletId   String            @map("from_wallet_id") @db.Uuid
-  toWalletId     String            @map("to_wallet_id") @db.Uuid
-  initiatedById  String            @map("initiated_by_id") @db.Uuid
-  idempotencyKey String            @map("idempotency_key") @db.VarChar(100)
-  requestHash    String            @map("request_hash") @db.Char(64) // SHA-256 of the request body
-  createdAt      DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+  id                   String            @id @default(uuid(7)) @db.Uuid
+  reference            String            @unique @db.VarChar(30) // human-readable, e.g. DMP-20261210-7Q4K9X2M
+  type                 TransactionType
+  status               TransactionStatus @default(PENDING)
+  amount               Decimal           @db.Decimal(12, 2)
+  currency             String            @default("MYR") @db.Char(3)
+  description          String?           @db.VarChar(140)
+  fromWalletId         String            @map("from_wallet_id") @db.Uuid
+  toWalletId           String            @map("to_wallet_id") @db.Uuid
+  initiatedById        String            @map("initiated_by_id") @db.Uuid
+  idempotencyKey       String            @map("idempotency_key") @db.VarChar(100)
+  requestHash          String            @map("request_hash") @db.Char(64) // SHA-256 of the request body
+  // For a REFUND: the withdrawal it gives back. @unique = a withdrawal can be refunded at most once.
+  relatedTransactionId String?           @unique @map("related_transaction_id") @db.Uuid
+  createdAt            DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
 
-  fromWallet    Wallet        @relation("FromWallet", fields: [fromWalletId], references: [id], onDelete: Restrict)
-  toWallet      Wallet        @relation("ToWallet", fields: [toWalletId], references: [id], onDelete: Restrict)
-  initiatedBy   User          @relation("InitiatedBy", fields: [initiatedById], references: [id], onDelete: Restrict)
-  ledgerEntries LedgerEntry[]
+  fromWallet         Wallet        @relation("FromWallet", fields: [fromWalletId], references: [id], onDelete: Restrict)
+  toWallet           Wallet        @relation("ToWallet", fields: [toWalletId], references: [id], onDelete: Restrict)
+  initiatedBy        User          @relation("InitiatedBy", fields: [initiatedById], references: [id], onDelete: Restrict)
+  ledgerEntries      LedgerEntry[]
+  relatedTransaction Transaction?  @relation("Refund", fields: [relatedTransactionId], references: [id], onDelete: Restrict)
+  refund             Transaction?  @relation("Refund") // the other side: a withdrawal's refund, if any
 
   @@unique([initiatedById, idempotencyKey]) // same user + same key = same request
   @@index([fromWalletId, createdAt])

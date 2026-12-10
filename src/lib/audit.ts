@@ -13,7 +13,9 @@ export type AuditAction =
     | "wallet.topup"
     | "wallet.topup_failed"
     | "wallet.transfer"
-    | "wallet.transfer_failed";
+    | "wallet.transfer_failed"
+    | "wallet.withdraw"
+    | "wallet.withdraw_failed";
 
 interface AuditEntry {
     action: AuditAction;

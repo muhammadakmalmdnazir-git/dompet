@@ -4,8 +4,9 @@ import { HttpError } from "../../lib/http-error.js";
 import { getIdempotencyKey, hashRequest } from "../../lib/idempotency.js";
 import { currentUser, requireAuth } from "../../middleware/auth.js";
 import { transfer } from "./transfer.service.js";
-import { listTransactionsQuerySchema, referenceParamSchema, topUpSchema, transferSchema } from "./wallet.schemas.js";
 import { getReceipt, listTransactions, topUp } from "./wallet.service.js";
+import { withdraw } from "./withdraw.service.js";
+import { listTransactionsQuerySchema, referenceParamSchema, topUpSchema, transferSchema, withdrawSchema } from "./wallet.schemas.js";
 
 export const walletRouter = Router();
 
@@ -51,6 +52,32 @@ walletRouter.post("/topup", async (req, res) => {
     // Same status code for the original and the replay, so the client sees an identical response.
     if (result.transaction.status === "FAILED") {
         res.status(402).json({ error: "Payment was declined", transaction: result.transaction }); // 402 Payment Required
+        return;
+    }
+    res.status(201).json({ transaction: result.transaction });
+});
+
+// ─── POST /wallet/withdraw ───────────────────────────────────────────────────
+// Headers: Idempotency-Key
+// Body: { "amount": "50.00", "pin": "481920",
+//         "bankAccount": { "bankCode": "MBB", "accountNumber": "1234567890", "accountName": "Akmal" } }
+walletRouter.post("/withdraw", async (req, res) => {
+    const idempotencyKey = getIdempotencyKey(req);
+    const body = withdrawSchema.parse(req.body);
+
+    const result = await withdraw({ userId: currentUser(req).id, ...body, idempotencyKey, ip: req.ip });
+
+    if (result.replayed) res.set("Idempotent-Replayed", "true");
+    if (result.failure === "INSUFFICIENT_FUNDS") {
+        res.status(422).json({ error: "Insufficient balance", code: result.failure, transaction: result.transaction });
+        return;
+    }
+    if (result.failure === "PAYOUT_REJECTED") {
+        res.status(422).json({
+            error: "The bank rejected the payout. The money has been returned to your wallet.",
+            code: result.failure,
+            transaction: result.transaction,
+        });
         return;
     }
     res.status(201).json({ transaction: result.transaction });

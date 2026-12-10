@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { APP_UTC_OFFSET } from "../../lib/constants.js";
 import { amountSchema } from "../../lib/money.js";
+import { BANKS, type BankCode } from "../../lib/payout-gateway.js";
 
 export const topUpSchema = z.object({
     amount: amountSchema("1.00", "5000.00"),
@@ -14,7 +15,7 @@ export const listTransactionsQuerySchema = z
     .object({
         page: z.coerce.number().int().min(1).default(1),
         limit: z.coerce.number().int().min(1).max(100).default(20),
-        type: z.enum(["TOPUP", "TRANSFER", "WITHDRAW"]).optional(),
+        type: z.enum(["TOPUP", "TRANSFER", "WITHDRAW", "REFUND"]).optional(),
         from: z.iso.date().optional(), // YYYY-MM-DD, inclusive
         to: z.iso.date().optional(), // YYYY-MM-DD, inclusive
     })
@@ -39,4 +40,18 @@ export const transferSchema = z.object({
     amount: amountSchema("1.00", "5000.00"),
     pin: z.string().regex(/^\d{6}$/, "PIN must be exactly 6 digits"),
     description: z.string().trim().max(140).optional(),
+});
+
+export const withdrawSchema = z.object({
+    amount: amountSchema("10.00", "5000.00"),
+    pin: z.string().regex(/^\d{6}$/, "PIN must be exactly 6 digits"),
+    bankAccount: z.object({
+        bankCode: z.enum(Object.keys(BANKS) as [BankCode, ...BankCode[]]),
+        // Malaysian account numbers are 8-17 digits. Allow spaces/dashes as typed, then strip them.
+        accountNumber: z
+            .string()
+            .transform((v) => v.replace(/[\s-]/g, ""))
+            .pipe(z.string().regex(/^\d{8,17}$/, "must be 8-17 digits")),
+        accountName: z.string().trim().min(2).max(100),
+    }),
 });
