@@ -5,6 +5,9 @@
 import express from "express";
 import { prisma } from "./db.js";
 import { errorHandler, notFoundHandler } from "./middleware/error-handler.js";
+import { adminRouter } from "./modules/admin/admin.routes.js";
+import { authRouter } from "./modules/auth/auth.routes.js";
+import { walletRouter } from "./modules/wallet/wallet.routes.js";
 
 export const app = express();
 
@@ -22,7 +25,9 @@ app.get("/health", async (_req, res) => {
   }
 });
 
-// (Routers for auth, wallets, transfers are mounted here in later steps.)
+app.use("/auth", authRouter);
+app.use("/wallet", walletRouter);
+app.use("/admin", adminRouter);
 
 app.use(notFoundHandler);
 app.use(errorHandler);
