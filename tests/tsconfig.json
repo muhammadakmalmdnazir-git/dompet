@@ -1,0 +1,9 @@
+{
+  // Type-checks the tests together with the app code (the root tsconfig only covers src/).
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "rootDir": "..",
+    "noEmit": true
+  },
+  "include": ["../src", "."]
+}

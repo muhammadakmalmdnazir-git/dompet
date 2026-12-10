@@ -222,8 +222,10 @@ export async function listTransactions(userId: string, f: ListFilters) {
         ],
     };
 
-    // Run COUNT and the page query in one DB transaction, so both see the same data.
-    const [total, rows] = await prisma.$transaction([
+    // Run COUNT and the page query in parallel, each on its own pooled connection.
+    // (Not inside $transaction([...]): that forces both onto ONE connection, and Prisma loads the
+    // relations below with several parallel queries, which the pg driver warns about.)
+    const [total, rows] = await Promise.all([
         prisma.transaction.count({ where }),
         prisma.transaction.findMany({
             where,
