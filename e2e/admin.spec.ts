@@ -62,8 +62,13 @@ test('transactions: filter by type and find by reference', async ({ page }) => {
     await expect(seeded).toHaveCount(1)
     const reference = (await seeded.locator('td').nth(1).innerText()).split('\n')[0]!.trim()
 
+    // Wait for each URL change before checking the table: right after a click the OLD rows are
+    // still on screen for a moment, so counting too early can pass/fail on stale data.
     await page.getByRole('button', { name: 'Clear filters' }).click()
+    await expect(page).toHaveURL('/admin/transactions')
     await page.getByLabel('Search', { exact: true }).fill(reference.toLowerCase())
-    await expect(page.locator('tbody tr')).toHaveCount(1)
-    await expect(page.locator('tbody tr')).toContainText(reference)
+    await expect(page).toHaveURL(/search=/)
+    const rows = page.locator('tbody tr')
+    await expect(rows).toHaveCount(1)
+    await expect(rows.first()).toContainText(reference)
 })
