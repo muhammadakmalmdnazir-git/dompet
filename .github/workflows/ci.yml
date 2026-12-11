@@ -1,5 +1,8 @@
-# Continuous Integration: on every push and pull request, check that the code
-# type-checks, builds, and passes the full test suite against a real PostgreSQL.
+# Continuous Integration: on every push and pull request, check that
+#   1. the API type-checks, builds and passes its tests against a real PostgreSQL   (job: api)
+#   2. the web app type-checks, lints, passes its unit/component tests and builds   (job: web)
+#   3. the whole thing works together in a real browser                              (job: e2e)
+# The three jobs run at the same time.
 name: CI
 
 on:
@@ -18,8 +21,9 @@ permissions:
   contents: read
 
 jobs:
+  # ─── 1. API ──────────────────────────────────────────────────────────────────
   test:
-    name: Typecheck, build & test
+    name: API – typecheck, build & test
     runs-on: ubuntu-latest
     timeout-minutes: 15
 
@@ -78,3 +82,110 @@ jobs:
 
       - name: Test
         run: npm test
+
+  # ─── 2. Web app ──────────────────────────────────────────────────────────────
+  web:
+    name: Web – typecheck, lint, test & build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: web # every `run:` step below runs inside web/
+
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js (version from .nvmrc)
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Unit & component tests (Vitest)
+        run: npm test
+
+      - name: Build
+        run: npm run build
+
+  # ─── 3. End-to-end ───────────────────────────────────────────────────────────
+  e2e:
+    name: End-to-end (Playwright)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: dompet
+          POSTGRES_PASSWORD: ci-only-password
+          POSTGRES_DB: dompet_test
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd "pg_isready -U dompet -d dompet_test"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+
+    env:
+      CI: "true" # Playwright: start fresh servers, no test.only, HTML report
+      TEST_DATABASE_URL: postgresql://dompet:ci-only-password@localhost:5433/dompet_test
+      DATABASE_URL: postgresql://dompet:unused@localhost:5432/dompet_unused
+      SEED_PASSWORD: ci-seed-password
+      SEED_PIN: "481920"
+
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js (version from .nvmrc)
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            web/package-lock.json
+
+      - name: Generate a JWT secret for this run
+        run: echo "JWT_SECRET=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
+
+      - name: Install dependencies (API + web)
+        run: |
+          npm ci
+          npm ci --prefix web
+
+      - name: Generate Prisma client
+        run: npm run db:generate
+
+      # Chromium + the Linux libraries it needs (the runner can use sudo; your WSL needed the same once).
+      - name: Install Playwright's Chromium
+        run: npx playwright install --with-deps chromium
+
+      # Playwright migrates + seeds the test DB, starts the API and the web app, then runs e2e/.
+      - name: Run end-to-end tests
+        run: npm run e2e
+
+      # When something fails, keep the HTML report, screenshots and traces so you can see what happened:
+      # Actions run -> "Artifacts" -> playwright-report -> unzip -> open index.html.
+      - name: Upload Playwright report
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: playwright-report
+          path: |
+            playwright-report/
+            test-results/
+          retention-days: 7

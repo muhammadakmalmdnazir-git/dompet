@@ -1,0 +1,13 @@
+{
+    // Type-checks the e2e tests and playwright.config.ts (the root tsconfig only covers src/).
+    "extends": "../tsconfig.json",
+    "compilerOptions": {
+        "rootDir": "..",
+        "noEmit": true
+    },
+    "include": [
+        ".",
+        "../playwright.config.ts",
+        "../src/types"
+    ]
+}

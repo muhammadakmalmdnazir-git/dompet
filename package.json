@@ -6,7 +6,7 @@
     "dev": "tsx watch src/server.ts",
     "build": "prisma generate && tsc",
     "start": "node dist/server.js",
-    "typecheck": "tsc --noEmit && tsc -p tests",
+    "typecheck": "tsc --noEmit && tsc -p tests && tsc -p e2e",
     "db:up": "docker compose up -d --wait",
     "db:down": "docker compose down",
     "db:reset": "docker compose down -v && docker compose up -d --wait && prisma migrate deploy && prisma db seed",
@@ -16,7 +16,9 @@
     "test": "NODE_OPTIONS=--experimental-vm-modules jest",
     "db:seed": "prisma db seed",
     "web": "npm --prefix web run dev",
-    "dev:all": "concurrently --names api,web --prefix-colors blue,green --kill-others \"npm run dev\" \"npm run web\""
+    "dev:all": "concurrently --names api,web --prefix-colors blue,green --kill-others \"npm run dev\" \"npm run web\"",
+    "e2e": "playwright test",
+    "e2e:ui": "playwright test --ui"
   },
   "license": "ISC",
   "type": "module",
@@ -31,6 +33,7 @@
   },
   "devDependencies": {
     "@jest/globals": "^30.5.2",
+    "@playwright/test": "^1.66.0",
     "@swc/core": "^1.16.30",
     "@swc/jest": "^0.2.39",
     "@types/express": "^5.0.6",

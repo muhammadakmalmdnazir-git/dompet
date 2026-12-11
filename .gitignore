@@ -13,3 +13,8 @@ src/generated/
 # Logs & OS/editor junk
 *.log
 .DS_Store
+
+# Playwright output (e2e)
+test-results/
+playwright-report/
+blob-report/
