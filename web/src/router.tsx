@@ -1,7 +1,6 @@
 import { createBrowserRouter } from 'react-router'
 import { RedirectIfAuthenticated, RequireAdmin, RequireAuth } from './auth/guards'
 import { Layout } from './components/Layout'
-import { AdminPage } from './pages/AdminPage'
 import { HistoryPage } from './pages/HistoryPage'
 import { HomePage } from './pages/HomePage'
 import { LoginPage } from './pages/LoginPage'
@@ -27,7 +26,16 @@ export const router = createBrowserRouter([
           { path: '/', element: <HomePage /> },
           { path: '/history', element: <HistoryPage /> },
           { path: '/transactions/:reference', element: <ReceiptPage /> },
-          { element: <RequireAdmin />, children: [{ path: '/admin', element: <AdminPage /> }] },
+          // Code splitting: these pages are downloaded only when first opened (see `lazy`),
+          // so the first page load is smaller.
+          { path: '/topup', lazy: async () => ({ Component: (await import('./pages/TopUpPage')).TopUpPage }) },
+          { path: '/send', lazy: async () => ({ Component: (await import('./pages/SendPage')).SendPage }) },
+          { path: '/withdraw', lazy: async () => ({ Component: (await import('./pages/WithdrawPage')).WithdrawPage }) },
+          { path: '/pin', lazy: async () => ({ Component: (await import('./pages/PinPage')).PinPage }) },
+          {
+            element: <RequireAdmin />,
+            children: [{ path: '/admin', lazy: async () => ({ Component: (await import('./pages/AdminPage')).AdminPage }) }],
+          },
           { path: '*', element: <NotFoundPage /> },
         ],
       },

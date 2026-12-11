@@ -1,5 +1,5 @@
 // Small building blocks so every page looks the same. Plain Tailwind classes, no UI library.
-import type { ComponentProps, ReactNode } from 'react'
+import { cloneElement, useId, type ComponentProps, type ReactElement, type ReactNode } from 'react'
 
 export function Button({
   variant = 'primary',
@@ -36,20 +36,34 @@ export function Input({ className = '', ...props }: ComponentProps<'input'>) {
   )
 }
 
-// Label + input + error message, wired together for screen readers.
-export function Field({ label, error, hint, children }: { label: string; error?: string; hint?: string; children: ReactNode }) {
+// Label + input + hint/error, wired together for screen readers:
+//  - <label htmlFor> -> the input's id: the label text is the input's NAME ("Amount")
+//  - aria-describedby -> the hint/error: read out AFTER the name ("Minimum RM10")
+// Field gives its single child the id and aria-describedby automatically (cloneElement).
+type FieldChild = ReactElement<{ id?: string; 'aria-describedby'?: string }>
+
+export function Field({ label, error, hint, children }: { label: string; error?: string; hint?: string; children: FieldChild }) {
+  const id = useId()
+  const messageId = `${id}-message`
+  const hasMessage = Boolean(error || hint)
   return (
-    <label className="block space-y-1.5">
-      <span className="text-sm font-medium text-slate-700">{label}</span>
-      {children}
+    <div className="space-y-1.5">
+      <label htmlFor={id} className="block text-sm font-medium text-slate-700">
+        {label}
+      </label>
+      {cloneElement(children, { id, 'aria-describedby': hasMessage ? messageId : undefined })}
       {error ? (
-        <span role="alert" className="block text-sm text-red-600">
+        <p id={messageId} role="alert" className="text-sm text-red-600">
           {error}
-        </span>
+        </p>
       ) : (
-        hint && <span className="block text-xs text-slate-500">{hint}</span>
+        hint && (
+          <p id={messageId} className="text-xs text-slate-500">
+            {hint}
+          </p>
+        )
       )}
-    </label>
+    </div>
   )
 }
 

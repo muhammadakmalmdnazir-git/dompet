@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Link, useNavigate, useParams } from 'react-router'
+import { Link, useLocation, useNavigate, useParams } from 'react-router'
 import { StatusBadge } from '../components/TransactionList'
 import { Alert, Button, Card, Spinner } from '../components/ui'
 import { ApiError } from '../lib/api'
@@ -12,6 +12,8 @@ export function ReceiptPage() {
   const navigate = useNavigate()
   const receipt = useReceipt(reference)
   const [copied, setCopied] = useState(false)
+  // Set by the money forms when they navigate here after a successful payment.
+  const justCompleted = (useLocation().state as { justCompleted?: boolean } | null)?.justCompleted
 
   if (receipt.isPending) {
     return (
@@ -65,15 +67,23 @@ export function ReceiptPage() {
 
   return (
     <div className="mx-auto max-w-md space-y-4">
-      <button onClick={() => navigate(-1)} className="text-sm font-semibold text-brand-700 hover:underline">
-        ← Back
-      </button>
+      {justCompleted ? (
+        <>
+          <Alert tone="success">Done! Here's your receipt.</Alert>
+          <Link to="/" className="text-sm font-semibold text-brand-700 hover:underline">
+            ← Back to home
+          </Link>
+        </>
+      ) : (
+        <button onClick={() => navigate(-1)} className="text-sm font-semibold text-brand-700 hover:underline">
+          ← Back
+        </button>
+      )}
       <Card className="text-center">
         <p className="text-sm text-slate-500">{transactionTitle(tx)}</p>
         <p
-          className={`mt-1 text-4xl font-bold tabular-nums ${
-            tx.status === 'FAILED' ? 'text-slate-400 line-through' : tx.direction === 'CREDIT' ? 'text-brand-700' : ''
-          }`}
+          className={`mt-1 text-4xl font-bold tabular-nums ${tx.status === 'FAILED' ? 'text-slate-400 line-through' : tx.direction === 'CREDIT' ? 'text-brand-700' : ''
+            }`}
         >
           {signedAmount(tx, formatMoney(tx.amount))}
         </p>
