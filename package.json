@@ -14,7 +14,9 @@
     "db:generate": "prisma generate",
     "db:studio": "prisma studio",
     "test": "NODE_OPTIONS=--experimental-vm-modules jest",
-    "db:seed": "prisma db seed"
+    "db:seed": "prisma db seed",
+    "web": "npm --prefix web run dev",
+    "dev:all": "concurrently --names api,web --prefix-colors blue,green --kill-others \"npm run dev\" \"npm run web\""
   },
   "license": "ISC",
   "type": "module",
@@ -35,6 +37,7 @@
     "@types/jsonwebtoken": "^9.0.10",
     "@types/node": "^24.19.4",
     "@types/supertest": "^7.2.1",
+    "concurrently": "^10.1.0",
     "jest": "^30.5.2",
     "prisma": "^7.10.1",
     "supertest": "^7.3.2",
