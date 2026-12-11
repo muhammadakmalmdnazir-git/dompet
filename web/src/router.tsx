@@ -33,8 +33,23 @@ export const router = createBrowserRouter([
           { path: '/withdraw', lazy: async () => ({ Component: (await import('./pages/WithdrawPage')).WithdrawPage }) },
           { path: '/pin', lazy: async () => ({ Component: (await import('./pages/PinPage')).PinPage }) },
           {
+            // Admin area: RequireAdmin -> AdminLayout (title + tabs) -> the tab's page.
             element: <RequireAdmin />,
-            children: [{ path: '/admin', lazy: async () => ({ Component: (await import('./pages/AdminPage')).AdminPage }) }],
+            children: [
+              {
+                path: '/admin',
+                lazy: async () => ({ Component: (await import('./pages/admin/AdminLayout')).AdminLayout }),
+                children: [
+                  { index: true, lazy: async () => ({ Component: (await import('./pages/admin/AdminOverviewPage')).AdminOverviewPage }) },
+                  { path: 'users', lazy: async () => ({ Component: (await import('./pages/admin/AdminUsersPage')).AdminUsersPage }) },
+                  {
+                    path: 'transactions',
+                    lazy: async () => ({ Component: (await import('./pages/admin/AdminTransactionsPage')).AdminTransactionsPage }),
+                  },
+                  { path: 'audit', lazy: async () => ({ Component: (await import('./pages/admin/AdminAuditPage')).AdminAuditPage }) },
+                ],
+              },
+            ],
           },
           { path: '*', element: <NotFoundPage /> },
         ],
