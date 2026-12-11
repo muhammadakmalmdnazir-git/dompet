@@ -2,9 +2,11 @@
 
 [![CI](https://github.com/muhammadakmalmdnazir-git/dompet/actions/workflows/ci.yml/badge.svg)](https://github.com/muhammadakmalmdnazir-git/dompet/actions/workflows/ci.yml)
 
-A digital wallet API (Malaysian Ringgit) built to get the hard parts of moving money right: **no lost updates, no double charges, no deadlocks, and books that always balance.**
+A digital wallet for Malaysian Ringgit — an **Express API** and a **React web app** — built to get the hard parts of moving money right: **no lost updates, no double charges, no deadlocks, and books that always balance.**
 
 Users can register, top up through a simulated payment gateway, send money to each other by phone number or email, and withdraw to a bank account. Admins can search users, freeze accounts and review every transaction and audit log.
+
+![Dompet home screen: balance, quick actions and recent activity](docs/screenshots/home.png)
 
 > Dompet is a portfolio project. Payments and bank payouts are simulated; no real money moves.
 
@@ -13,11 +15,13 @@ Users can register, top up through a simulated payment gateway, send money to ea
 ## Contents
 
 - [Highlights](#highlights)
+- [Screenshots](#screenshots)
 - [Tech stack](#tech-stack)
 - [Architecture](#architecture)
 - [Data model](#data-model)
 - [How a transfer stays correct](#how-a-transfer-stays-correct)
 - [Design decisions](#design-decisions)
+- [The web app](#the-web-app)
 - [Getting started](#getting-started)
 - [API](#api)
 - [Testing](#testing)
@@ -34,25 +38,38 @@ Users can register, top up through a simulated payment gateway, send money to ea
 - **Append-only history.** Mistakes are corrected with new entries, never by editing old ones. A rejected bank payout creates a linked `REFUND` transaction.
 - **Defence in depth.** PostgreSQL `CHECK` constraints reject negative balances and non-positive amounts even if the application had a bug.
 - **Security basics done properly.** bcrypt password and PIN hashing, constant-time login responses, transaction-PIN lockout that holds up against parallel guessing, and audit logs for every sensitive action.
-- **86 automated tests** against a real PostgreSQL, including race-condition and deadlock tests, run by GitHub Actions on every push.
+- **A web app that respects the same rules.** The React client sends one idempotency key per payment *attempt*, so retrying after a lost connection can never charge twice.
+- **146 automated tests in three layers** — API tests against a real PostgreSQL (including race-condition and deadlock tests), frontend unit/component tests, and end-to-end tests in a real browser — all run by GitHub Actions on every push.
+
+## Screenshots
+
+| | |
+|---|---|
+| ![Transaction history with filters and pagination](docs/screenshots/history.png) | ![A transfer receipt](docs/screenshots/receipt.png) |
+| **History** — filters live in the URL, so Back, refresh and bookmarks work | **Receipt** — the other person's phone is masked |
+| ![Send money form](docs/screenshots/send.png) | ![Admin overview: books balanced](docs/screenshots/admin-overview.png) |
+| **Send** — by mobile number or email, confirmed with a 6-digit PIN | **Admin overview** — the "books balanced" check, live |
+
+![Admin freezing an account, with a reason saved to the audit log](docs/screenshots/admin-freeze.png)
 
 ## Tech stack
 
 | Area | Choice |
 |---|---|
 | Runtime | Node.js 24, TypeScript 7 (strict) |
-| HTTP | Express 5 |
+| API | Express 5, Zod 4 |
 | Database | PostgreSQL 16, Prisma ORM 7 (with the `pg` driver adapter) |
-| Validation | Zod 4 |
 | Auth | JWT (HS256), bcryptjs |
-| Tests | Jest 30, Supertest, SWC |
+| Web app | React 19, Vite 8, Tailwind CSS 4, React Router 8, TanStack Query 5, React Hook Form |
+| Tests | Jest 30 + Supertest (API) · Vitest 5 + Testing Library + MSW (web) · Playwright (end-to-end) |
 | Tooling | Docker Compose (dev DB, test DB, Adminer), GitHub Actions, Postman |
 
 ## Architecture
 
 ```mermaid
 flowchart LR
-    Client["Client<br/>(Postman / curl / future React app)"] -->|HTTPS + JSON| MW
+    Web["React web app<br/>(Vite dev server proxies /api)"] -->|HTTP + JSON| MW
+    Client["Postman / curl"] -->|HTTP + JSON| MW
 
     subgraph API["Express 5 API"]
         MW["express.json()<br/>requireAuth / requireAdmin"] --> R["Routes<br/>auth · wallet · admin"]
@@ -64,6 +81,8 @@ flowchart LR
     S -.->|"simulated"| PG["Payment gateway<br/>(top-ups)"]
     S -.->|"simulated"| BANK["Bank payout<br/>(withdrawals)"]
 ```
+
+In development the browser only ever talks to the Vite dev server, which forwards `/api/*` to the API — one origin, so no CORS setup is needed.
 
 Routes stay thin: they validate input with Zod and call a service. Services hold the business rules and talk to the database. External calls (the payment gateway and the bank) always happen **outside** database transactions, so no row lock is ever held while waiting on the network.
 
@@ -191,6 +210,17 @@ Ledger entries are never updated or deleted. A failed payout keeps its original 
 ### Errors are predictable
 Every error is JSON with a human-readable `error` and, where useful, a stable machine-readable `code` (`INSUFFICIENT_FUNDS`, `PIN_LOCKED`, `IDEMPOTENCY_KEY_REUSED`, …) that a frontend can switch on. Validation errors list every bad field at once.
 
+## The web app
+
+The React client in [`web/`](web/) covers everything a user and an admin need: register and log in, top up, send, withdraw, set a PIN, browse history, open receipts, and (for admins) users, freezing, all transactions and the audit log. A few decisions worth calling out:
+
+- **Client-side idempotency.** A small hook gives each payment *attempt* one `Idempotency-Key`. The same request sent again (after a network error) reuses it, so the API replays the first result; changing the amount, or a completed payment, starts a new key. The button is also disabled while a request is in flight.
+- **Three kinds of error, handled differently.** If the API recorded a failed transaction (declined, insufficient funds, bank rejection) the form links to its receipt; if the outcome is unknown (no response, 5xx) it says retrying is safe; field errors (wrong PIN, unknown recipient) appear under the right input.
+- **Filters in the URL**, not component state, so Back, refresh and bookmarks work. A shared hook avoids the classic *stale closure* bug where two quick filter changes overwrite each other (found by an end-to-end test, now covered by a regression test).
+- **Sessions.** The token lives in `sessionStorage`. The app tells apart *"you logged out"* (start on Home), *"your session expired"* (return to the same page with a message) and *"the API is down"* (a "Can't reach Dompet — Try again" screen that keeps you logged in).
+- **Accessible forms.** Every label is linked to its input, hints and errors use `aria-describedby`, and dialogs use the native `<dialog>` element. This also makes the tests simpler — they find fields the way a screen reader does.
+- **Code splitting.** Money and admin pages are lazy-loaded, so the first page load stays small.
+
 ## Getting started
 
 ### Prerequisites
@@ -204,6 +234,7 @@ git clone https://github.com/muhammadakmalmdnazir-git/dompet.git
 cd dompet
 nvm use
 npm install
+npm install --prefix web
 
 cp .env.example .env
 # edit .env: set POSTGRES_PASSWORD (and the same password inside both database URLs),
@@ -211,8 +242,10 @@ cp .env.example .env
 
 npm run db:generate # generate the typed Prisma client
 npm run db:reset    # start Postgres, apply migrations, load demo data
-npm run dev         # API on http://localhost:3000
+npm run dev:all     # API on http://localhost:3000 + web app on http://localhost:5173
 ```
+
+Open **http://localhost:5173** and log in with one of the demo accounts below.
 
 Check it's up:
 
@@ -237,24 +270,30 @@ The seed moves money through the real top-up and transfer services, so the ledge
 
 | Service | Port | Notes |
 |---|---|---|
-| API | 3000 | `npm run dev` |
+| Web app | 5173 | `npm run web` (or `dev:all`) — proxies `/api` to the API |
+| API | 3000 | `npm run dev` (or `dev:all`) |
 | PostgreSQL (dev) | 5432 | data kept in a Docker volume |
 | PostgreSQL (test) | 5433 | in-memory (tmpfs), empty after every restart |
 | Adminer | 8081 | database browser: System **PostgreSQL**, Server **db** |
+| E2E API / web | 3100 / 5180 | started by Playwright against the test DB, so they never clash with the above |
 
 ### npm scripts
 
 | Script | What it does |
 |---|---|
-| `dev` | Run the API with auto-restart |
+| `dev:all` | Run the API **and** the web app together (Ctrl+C stops both) |
+| `dev` / `web` | Run only the API / only the web app |
 | `build` / `start` | Compile to `dist/` / run the compiled build |
 | `typecheck` | Type-check the app and the tests |
-| `test` | Run the Jest suite against the test database |
+| `test` | Run the API test suite (Jest) against the test database |
+| `e2e` / `e2e:ui` | Run the end-to-end tests / open Playwright's interactive UI |
 | `db:up` / `db:down` | Start / stop the Docker services |
 | `db:migrate` | Create and apply a new migration (development) |
 | `db:seed` | Load demo data (safe to repeat) |
 | `db:reset` | ⚠️ Delete all dev data, re-migrate and re-seed |
 | `db:studio` | Open Prisma Studio |
+
+Inside `web/`: `npm run dev`, `build`, `typecheck`, `lint`, `test` (Vitest) and `test:watch`.
 
 ## API
 
@@ -325,26 +364,40 @@ npx newman run postman/dompet.postman_collection.json -e postman/dompet.local.po
 
 ## Testing
 
+**146 tests in three layers**, each catching a different kind of bug:
+
+| Layer | Tool | Tests | Runs against |
+|---|---|---|---|
+| API | Jest + Supertest | 86 | the real Express app and a real PostgreSQL (port 5433) |
+| Web | Vitest + Testing Library + MSW | 38 | the React code alone, with MSW playing the API |
+| End-to-end | Playwright (Chromium) | 22 | the web app + API + test database, clicking through a real browser |
+
 ```bash
-npm run db:up   # the test database must be running
-npm test
+npm run db:up          # the test database must be running
+npm test               # API
+npm test --prefix web  # web
+npx playwright install --with-deps chromium   # once
+npm run e2e            # end-to-end (starts its own API + web app)
 ```
 
-86 tests in 8 suites run against a real PostgreSQL (port 5433), never the dev database: the setup refuses to start if the two URLs are the same. Every test starts from an empty database.
+API and end-to-end tests use the test database only — the setup refuses to start if `TEST_DATABASE_URL` equals `DATABASE_URL`.
 
-Beyond the usual happy paths and validation errors, the suite covers:
+What they cover, beyond the usual happy paths and validation errors:
 
 - **Races:** 10 simultaneous RM30 transfers from RM100 → exactly 3 succeed; withdrawals and transfers competing for the same balance; 10 identical requests with one idempotency key → one movement.
 - **Deadlocks:** users sending to each other at the same moment.
+- **Lost responses:** the server processes a top-up but the browser never hears back; the retry sends the same key, gets a replay, and the money arrives exactly once (end-to-end, and as a component test with MSW).
 - **Security:** 20 parallel wrong PINs → at most 5 checked; a user frozen *after* logging in is blocked immediately; nobody can read someone else's receipt.
 - **Accounting invariants, checked after every money test:** all balances sum to `0.00`; every balance equals its ledger; every transaction has exactly one DEBIT and one CREDIT of its amount; failed transactions moved nothing (or were refunded); nothing is left `PENDING`.
 
-GitHub Actions runs type-checking, the build and the full suite against a PostgreSQL 16 service container on every push and pull request.
+Several of these tests were written *because* they caught a real bug during development — a deadlock between foreign-key and row locks, and a stale-closure bug in the URL filters — and each was checked by temporarily putting the bug back and watching the test fail.
+
+**CI:** GitHub Actions runs three jobs in parallel on every push and pull request — *API* (typecheck, build, Jest against a PostgreSQL 16 service), *Web* (typecheck, lint, Vitest, build) and *End-to-end* (Playwright, uploading screenshots and traces when something fails).
 
 ## Project structure
 
 ```
-src/
+src/                          API
 ├── app.ts                    Express app (no listen, so tests can import it)
 ├── server.ts                 Starts the server, graceful shutdown
 ├── config/env.ts             .env validated with Zod at startup
@@ -360,7 +413,15 @@ prisma/
 ├── schema.prisma             Data model
 ├── migrations/               SQL migrations (including hand-written CHECK constraints)
 └── seed.ts                   Idempotent demo data
-tests/                        Jest + Supertest suites and helpers
+tests/                        API tests (Jest + Supertest) and helpers
+web/                          React web app (Vite)
+├── src/auth/                 token storage, AuthProvider, route guards
+├── src/lib/                  API client, query hooks, idempotency hook, URL filters, formatting
+├── src/components/           UI building blocks, filters, pagination, transaction list
+├── src/pages/                user pages; pages/admin/ for the admin area
+└── src/test/                 Vitest setup, MSW server, render helper (tests sit next to the code)
+e2e/                          Playwright end-to-end tests
+playwright.config.ts          starts the API + web app for e2e
 postman/                      Postman collection and environment
 .github/workflows/ci.yml      Continuous integration
 ```
@@ -370,8 +431,8 @@ postman/                      Postman collection and environment
 These are deliberate scope cuts for a portfolio project, and where I would go next:
 
 - **Crash recovery for in-flight payments.** If the server stopped during a gateway or bank call, that transaction would stay `PENDING`. Production systems run a reconciliation job that asks the provider what happened and finishes or refunds it.
-- **Sessions.** There are no refresh tokens or server-side logout; access tokens simply expire after an hour.
+- **Sessions.** There are no refresh tokens or server-side logout; access tokens simply expire after an hour. The web app keeps the token in `sessionStorage`; an httpOnly cookie (with CSRF protection) would be the stronger option.
 - **Rate limiting.** Login and registration are not rate-limited yet (the PIN has its own lockout).
 - **Pagination.** History uses offset pagination; cursor-based pagination would scale better for very long histories.
 - **Single currency.** Everything is MYR.
-- **Frontend.** A React (Vite + Tailwind) client is planned.
+- **Deployment.** Everything runs locally with Docker Compose; there are no production Docker images or a hosted demo yet.
