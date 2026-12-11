@@ -45,6 +45,11 @@ export async function api<T>(path: string, options: RequestOptions = {}): Promis
     throw new ApiError(0, { error: 'Cannot reach the server. Is the API running?' })
   }
 
+  // 502/503/504 come from the Vite proxy (or a real gateway) when the API itself is down.
+  if (res.status === 502 || res.status === 503 || res.status === 504) {
+    throw new ApiError(res.status, { error: 'Cannot reach the server. Is the API running?' })
+  }
+
   // 204 No Content (e.g. setting a PIN) has no body to parse.
   const data: unknown = res.status === 204 ? null : await res.json().catch(() => null)
 
@@ -52,7 +57,7 @@ export async function api<T>(path: string, options: RequestOptions = {}): Promis
     // Our token was rejected (expired after 1 hour, or invalid): forget it so the app
     // sends the user back to the login page. Not for /auth/login itself: there a 401
     // just means "wrong email or password".
-    if (res.status === 401 && token && !path.startsWith('/auth/login')) clearToken()
+    if (res.status === 401 && token && !path.startsWith('/auth/login')) clearToken('expired')
     throw new ApiError(res.status, data as ApiErrorBody | null)
   }
   return data as T

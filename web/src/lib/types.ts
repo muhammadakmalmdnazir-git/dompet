@@ -32,3 +32,26 @@ export interface ApiErrorBody {
   code?: string
   details?: { field: string; message: string }[]
 }
+
+export type TransactionType = 'TOPUP' | 'TRANSFER' | 'WITHDRAW' | 'REFUND'
+export type TransactionStatus = 'PENDING' | 'SUCCESS' | 'FAILED'
+
+// One transaction, as seen by the logged-in user (direction and balanceAfter are from THEIR side).
+export interface Transaction {
+  reference: string
+  type: TransactionType
+  status: TransactionStatus
+  direction: 'CREDIT' | 'DEBIT'
+  amount: string
+  currency: string
+  description: string | null
+  balanceAfter: string | null // null when no money moved (FAILED)
+  counterparty: { name: string; phone: string | null } | null // the other person (transfers only)
+  relatedReference: string | null // refund <-> failed withdrawal
+  createdAt: string
+}
+
+export interface Page<T> {
+  data: T[]
+  pagination: { page: number; limit: number; total: number; totalPages: number }
+}

@@ -1,15 +1,14 @@
-import { useQuery } from '@tanstack/react-query'
+import { Link } from 'react-router'
 import { useAuth } from '../auth/useAuth'
+import { TransactionList } from '../components/TransactionList'
 import { Alert, Card, Spinner } from '../components/ui'
-import { api } from '../lib/api'
 import { formatDateTime, formatMoney } from '../lib/format'
-import type { Wallet } from '../lib/types'
+import { useTransactions, useWallet } from '../lib/queries'
 
-// Step 1: just the balance. Recent transactions and actions come in step 2.
 export function HomePage() {
   const { user } = useAuth()
-  // TanStack Query: fetch once, cache under the key ['wallet'], refetch when the window regains focus.
-  const wallet = useQuery({ queryKey: ['wallet'], queryFn: () => api<Wallet>('/wallet') })
+  const wallet = useWallet()
+  const recent = useTransactions({ page: 1, limit: 5 })
 
   return (
     <div className="space-y-6">
@@ -22,7 +21,7 @@ export function HomePage() {
             <Spinner small />
           </div>
         ) : wallet.isError ? (
-          <p className="py-2 text-white">Couldn't load your balance.</p>
+          <p className="py-2 text-white">{wallet.error.message}</p>
         ) : (
           <>
             <p className="mt-1 text-4xl font-bold tracking-tight">{formatMoney(wallet.data.balance)}</p>
@@ -34,6 +33,24 @@ export function HomePage() {
       {user && !user.hasPin && (
         <Alert tone="info">You haven't set a transaction PIN yet. You'll need one to send or withdraw money.</Alert>
       )}
+
+      <Card>
+        <div className="mb-2 flex items-center justify-between">
+          <h2 className="font-semibold">Recent activity</h2>
+          <Link to="/history" className="text-sm font-semibold text-brand-700 hover:underline">
+            View all
+          </Link>
+        </div>
+        {recent.isPending ? (
+          <div className="grid place-items-center py-10">
+            <Spinner />
+          </div>
+        ) : recent.isError ? (
+          <Alert>{recent.error.message}</Alert>
+        ) : (
+          <TransactionList transactions={recent.data.data} />
+        )}
+      </Card>
     </div>
   )
 }

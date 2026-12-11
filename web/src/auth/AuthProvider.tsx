@@ -26,16 +26,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [])
 
   const logout = useCallback(() => {
-    clearToken()
+    clearToken('logout')
     queryClient.clear() // forget every cached response that belonged to this user
   }, [queryClient])
 
+  const { refetch } = me
+  const retry = useCallback(() => void refetch(), [refetch])
+
   const value = useMemo<AuthState>(() => {
     let status: AuthState['status'] = 'anonymous'
-    if (token && me.isPending) status = 'loading'
-    else if (token && me.data) status = 'authenticated'
-    return { user: status === 'authenticated' ? me.data! : null, status, login, logout }
-  }, [token, me.isPending, me.data, login, logout])
+    if (token && me.data) status = 'authenticated'
+    else if (token && me.isPending) status = 'loading'
+    // A 401 would already have removed the token (see api.ts), so an error here means
+    // "couldn't reach the API" — not "logged out".
+    else if (token && me.isError) status = 'unavailable'
+    return { user: status === 'authenticated' ? me.data! : null, status, login, logout, retry }
+  }, [token, me.isPending, me.isError, me.data, login, logout, retry])
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
 }

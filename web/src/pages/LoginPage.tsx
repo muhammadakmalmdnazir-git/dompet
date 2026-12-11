@@ -21,14 +21,15 @@ export function LoginPage() {
   const location = useLocation()
   const [formError, setFormError] = useState<string | null>(null)
   const { register, handleSubmit, setError, formState } = useForm<FormValues>({ resolver: zodResolver(schema) })
+  // Set by <RequireAuth>: where to go after login, and whether the session had expired.
+  const redirect = location.state as { from?: string; expired?: boolean } | null
 
   const onSubmit = handleSubmit(async ({ email, password }) => {
     setFormError(null)
     try {
       await login(email, password)
-      // Go back to the page they originally asked for (set by <RequireAuth>), or home.
-      const from = (location.state as { from?: string } | null)?.from ?? '/'
-      navigate(from, { replace: true })
+      // Go back to the page they originally asked for, or home.
+      navigate(redirect?.from ?? '/', { replace: true })
     } catch (err) {
       setFormError(applyApiError(err, setError, ['email', 'password']))
     }
@@ -38,6 +39,7 @@ export function LoginPage() {
     <AuthLayout title="Log in">
       <form onSubmit={onSubmit} noValidate className="space-y-4">
         {formError && <Alert>{formError}</Alert>}
+        {!formError && redirect?.expired && <Alert tone="info">Your session has expired. Please log in again.</Alert>}
         <Field label="Email" error={formState.errors.email?.message}>
           <Input type="email" autoComplete="email" aria-invalid={!!formState.errors.email} {...register('email')} />
         </Field>
