@@ -18,7 +18,12 @@
     "web": "npm --prefix web run dev",
     "dev:all": "concurrently --names api,web --prefix-colors blue,green --kill-others \"npm run dev\" \"npm run web\"",
     "e2e": "playwright test",
-    "e2e:ui": "playwright test --ui"
+    "e2e:ui": "playwright test --ui",
+    "app:up": "docker compose --profile app up -d --build --wait",
+    "app:down": "docker compose --profile app down",
+    "app:logs": "docker compose --profile app logs -f api web",
+    "app:seed": "docker compose --profile app run --rm migrate npx tsx prisma/seed.ts",
+    "app:smoke": "bash scripts/docker-smoke.sh"
   },
   "license": "ISC",
   "type": "module",

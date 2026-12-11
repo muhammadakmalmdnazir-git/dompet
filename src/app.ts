@@ -3,6 +3,7 @@
 // without opening a real port.
 
 import express from "express";
+import { env } from "./config/env.js";
 import { prisma } from "./db.js";
 import { errorHandler, notFoundHandler } from "./middleware/error-handler.js";
 import { adminRouter } from "./modules/admin/admin.routes.js";
@@ -12,6 +13,7 @@ import { walletRouter } from "./modules/wallet/wallet.routes.js";
 export const app = express();
 
 app.disable("x-powered-by"); // don't advertise "Express" to attackers
+if (env.TRUST_PROXY) app.set("trust proxy", 1); // behind exactly one proxy (nginx): see config/env.ts
 app.use(express.json({ limit: "100kb" })); // parse JSON bodies; reject huge ones
 
 // Health check: is the API up AND can it reach the database?

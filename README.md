@@ -247,6 +247,29 @@ npm run dev:all     # API on http://localhost:3000 + web app on http://localhost
 
 Open **http://localhost:5173** and log in with one of the demo accounts below.
 
+### Or run everything in Docker
+
+The API and the web app also ship as Docker images: the API on a slim Node 24 image (non-root, healthcheck, graceful shutdown), the web app as static files served by **nginx**, which also proxies `/api` to the API — so the browser still talks to a single origin.
+
+```bash
+cp .env.example .env     # same .env as above
+npm run app:up           # build images, migrate, start db + api + web, wait until healthy
+npm run app:seed         # optional: demo accounts
+npm run app:smoke        # optional: smoke-test the running stack
+```
+
+Open **http://localhost:8000**. `npm run app:logs` follows the logs, `npm run app:down` stops it.
+
+```mermaid
+flowchart LR
+    Browser -->|":8000"| Web["web<br/>nginx: static files + /api proxy"]
+    Web -->|"/api → :3000"| Api["api<br/>Node 24, non-root"]
+    Migrate["migrate<br/>prisma migrate deploy, then exits"] --> Db[("db<br/>PostgreSQL 16")]
+    Api --> Db
+```
+
+The `api` container only starts after the one-shot `migrate` container has applied all migrations successfully, and it is not published on a host port — the only way in is through nginx. These services use the Compose profile `app`, so `npm run db:up` still starts just the databases for local development.
+
 Check it's up:
 
 ```bash
@@ -271,6 +294,7 @@ The seed moves money through the real top-up and transfer services, so the ledge
 | Service | Port | Notes |
 |---|---|---|
 | Web app | 5173 | `npm run web` (or `dev:all`) — proxies `/api` to the API |
+| Web app in Docker | 8000 | `npm run app:up` — nginx; the API container has no host port |
 | API | 3000 | `npm run dev` (or `dev:all`) |
 | PostgreSQL (dev) | 5432 | data kept in a Docker volume |
 | PostgreSQL (test) | 5433 | in-memory (tmpfs), empty after every restart |
@@ -292,6 +316,8 @@ The seed moves money through the real top-up and transfer services, so the ledge
 | `db:seed` | Load demo data (safe to repeat) |
 | `db:reset` | ⚠️ Delete all dev data, re-migrate and re-seed |
 | `db:studio` | Open Prisma Studio |
+| `app:up` / `app:down` | Build and start / stop the full stack in Docker |
+| `app:seed` / `app:smoke` / `app:logs` | Seed it, smoke-test it, follow its logs |
 
 Inside `web/`: `npm run dev`, `build`, `typecheck`, `lint`, `test` (Vitest) and `test:watch`.
 
@@ -392,7 +418,7 @@ What they cover, beyond the usual happy paths and validation errors:
 
 Several of these tests were written *because* they caught a real bug during development — a deadlock between foreign-key and row locks, and a stale-closure bug in the URL filters — and each was checked by temporarily putting the bug back and watching the test fail.
 
-**CI:** GitHub Actions runs three jobs in parallel on every push and pull request — *API* (typecheck, build, Jest against a PostgreSQL 16 service), *Web* (typecheck, lint, Vitest, build) and *End-to-end* (Playwright, uploading screenshots and traces when something fails).
+**CI:** GitHub Actions runs four jobs in parallel on every push and pull request — *API* (typecheck, build, Jest against a PostgreSQL 16 service), *Web* (typecheck, lint, Vitest, build), *End-to-end* (Playwright, uploading screenshots and traces when something fails) and *Docker* (build both images, start the stack, smoke-test it through nginx).
 
 ## Project structure
 
@@ -421,6 +447,9 @@ web/                          React web app (Vite)
 ├── src/pages/                user pages; pages/admin/ for the admin area
 └── src/test/                 Vitest setup, MSW server, render helper (tests sit next to the code)
 e2e/                          Playwright end-to-end tests
+scripts/docker-smoke.sh       smoke test for the Docker stack
+Dockerfile                    API image (multi-stage: build -> slim non-root runtime)
+web/Dockerfile, nginx.conf    web image (Vite build -> nginx with /api proxy)
 playwright.config.ts          starts the API + web app for e2e
 postman/                      Postman collection and environment
 .github/workflows/ci.yml      Continuous integration
@@ -435,4 +464,4 @@ These are deliberate scope cuts for a portfolio project, and where I would go ne
 - **Rate limiting.** Login and registration are not rate-limited yet (the PIN has its own lockout).
 - **Pagination.** History uses offset pagination; cursor-based pagination would scale better for very long histories.
 - **Single currency.** Everything is MYR.
-- **Deployment.** Everything runs locally with Docker Compose; there are no production Docker images or a hosted demo yet.
+- **Deployment.** Production-style Docker images exist and run with Docker Compose, but there's no hosted demo yet (and no HTTPS/TLS setup, which a public deployment would need).

@@ -49,5 +49,57 @@ services:
       db:
         condition: service_healthy
 
+  # ─── The app itself (profile "app") ─────────────────────────────────────────
+  # Not started by `npm run db:up`. Start everything with `npm run app:up`.
+  # Inside Docker's network, services reach each other by NAME: the database is "db:5432",
+  # not "localhost:5432" (localhost would be the container itself).
+
+  # One-shot: apply database migrations, then exit. The API waits for it to succeed.
+  # Uses the image's "build" stage, which has the Prisma CLI (a dev dependency).
+  migrate:
+    profiles: [app]
+    build:
+      context: .
+      target: build
+    command: ["npx", "prisma", "migrate", "deploy"]
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
+      # Only needed when this image is used to run the seed (npm run app:seed):
+      JWT_SECRET: ${JWT_SECRET}
+      SEED_PASSWORD: ${SEED_PASSWORD}
+      SEED_PIN: ${SEED_PIN}
+    depends_on:
+      db:
+        condition: service_healthy
+
+  api:
+    profiles: [app]
+    build:
+      context: .
+      target: runtime
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      PORT: "3000"
+      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
+      JWT_SECRET: ${JWT_SECRET}
+      TRUST_PROXY: "true" # behind the web container's nginx
+    # No "ports:": the API is only reachable through nginx (web), not from your machine directly.
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully # exit code 0 = migrations applied
+
+  web:
+    profiles: [app]
+    build: ./web
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8000:80" # http://localhost:8000
+    depends_on:
+      api:
+        condition: service_healthy
+
 volumes:
   pgdata:

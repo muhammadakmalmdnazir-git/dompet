@@ -1,0 +1,19 @@
+# Keep the API image's build context small and free of secrets.
+node_modules
+**/node_modules
+dist
+src/generated
+.env
+.env.*
+!.env.example
+.git
+.github
+web
+e2e
+tests
+playground
+postman
+docs
+test-results
+playwright-report
+*.log

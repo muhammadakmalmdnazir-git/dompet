@@ -2,7 +2,8 @@
 #   1. the API type-checks, builds and passes its tests against a real PostgreSQL   (job: api)
 #   2. the web app type-checks, lints, passes its unit/component tests and builds   (job: web)
 #   3. the whole thing works together in a real browser                              (job: e2e)
-# The three jobs run at the same time.
+#   4. the Docker images build, start, and work behind nginx                         (job: docker)
+# The four jobs run at the same time.
 name: CI
 
 on:
@@ -189,3 +190,41 @@ jobs:
             playwright-report/
             test-results/
           retention-days: 7
+
+  # ─── 4. Docker images ────────────────────────────────────────────────────────
+  docker:
+    name: Docker – build images & smoke test
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@v7
+
+      # docker compose reads its ${VARIABLES} from .env. These values only live for this run.
+      - name: Create .env for docker compose
+        run: |
+          cat > .env <<EOF
+          POSTGRES_USER=dompet
+          POSTGRES_PASSWORD=ci-only-password
+          POSTGRES_DB=dompet
+          POSTGRES_TEST_DB=dompet_test
+          JWT_SECRET=$(openssl rand -hex 32)
+          SEED_PASSWORD=ci-seed-password
+          SEED_PIN=481920
+          EOF
+
+      # Builds the api, migrate and web images, runs migrations, waits until every healthcheck passes.
+      - name: Build images and start the stack
+        run: docker compose --profile app up -d --build --wait
+
+      - name: Smoke test through nginx
+        run: bash scripts/docker-smoke.sh
+
+      - name: Show container logs (only when something failed)
+        if: failure()
+        run: docker compose --profile app logs --no-color
+
+      - name: Stop the stack
+        if: always()
+        run: docker compose --profile app down -v

@@ -14,6 +14,10 @@ const envSchema = z.object({
     .string()
     .min(32, "JWT_SECRET must be at least 32 characters (generate one: openssl rand -hex 32)")
     .refine((s) => !s.startsWith("change-me"), "JWT_SECRET still has the placeholder value from .env.example"),
+  // "true" when the API runs behind a reverse proxy (nginx in Docker), so req.ip is the
+  // real client's IP (from X-Forwarded-For) instead of the proxy's. Leave unset otherwise:
+  // trusting that header without a proxy would let clients fake their IP in the audit log.
+  TRUST_PROXY: z.stringbool().default(false),
 });
 
 const parsed = envSchema.safeParse(process.env);
